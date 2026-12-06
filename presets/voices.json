@@ -76,6 +76,13 @@
       "lang": "b",
       "speed": 0.92,
       "description": "Studio-trained .pt voicepack fitted to Cori Samuel (44.1 kHz HiFi-TTS, 199.2 Hz F0, +40.3% closer than af_bella)"
+    },
+    "buffett-documentary": {
+      "engine": "kokoro",
+      "formula": "voices/trained/buffett-documentary.pt",
+      "lang": "b",
+      "speed": 0.98,
+      "description": "Studio-trained .pt voicepack fitted to buffett-documentary (1 studio clips, 144.1 Hz F0, +26.5% closer than bm_lewis)"
     }
   },
   "featured_base_voices": [

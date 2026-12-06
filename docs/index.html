@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Studio — Free AI Audiobook &amp; Voice Maker</title>
+  <meta name="description" content="Paste large text or upload EPUB, PDF, TXT, or Markdown files, choose or mix natural studio voices, and download mastered MP3 audiobooks right in your browser." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./index.css" />
+  <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.all.js"></script>
+</head>
+<body>
+  <div class="studio-shell">
+    <header class="studio-header">
+      <div>
+        <div class="brand-row">
+          <h1 class="brand-title">Voice Studio</h1>
+          <span id="engine-badge" class="engine-status">Preparing Neural Engine...</span>
+        </div>
+        <p class="brand-subtitle">Paste large chunks of text or upload a book file, pick a voice, and download mastered MP3 audio.</p>
+      </div>
+      <nav class="tab-bar" role="tablist" aria-label="Studio sections">
+        <button id="nav-tab-create" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="create">Create Audio</button>
+        <button id="nav-tab-voices" class="tab-btn" role="tab" aria-selected="false" data-tab="voices">Make a Voice</button>
+        <button id="nav-tab-words" class="tab-btn" role="tab" aria-selected="false" data-tab="words">Word Pronunciations</button>
+      </nav>
+    </header>
+
+    <!-- ===================================================================
+         TAB 1: CREATE AUDIO & BOOKS
+         =================================================================== -->
+    <main id="panel-create" class="tab-panel is-active" role="tabpanel">
+      <div class="composer-grid">
+        <!-- Left Column: Text / Book Input -->
+        <section class="sheet" aria-labelledby="manuscript-heading">
+          <div class="sheet-header">
+            <h2 id="manuscript-heading" class="sheet-title">1. Your Text or Book File</h2>
+            <span id="word-stats" class="mono-stat">0 words · ~0 min audio</span>
+          </div>
+
+          <label id="doc-dropzone" class="dropzone" for="doc-file-input">
+            <span class="dropzone-copy">
+              <strong>Upload a file</strong> (.txt, .md, .epub, or .pdf) — or paste your text below
+            </span>
+            <span class="btn-secondary">Choose File</span>
+            <input id="doc-file-input" type="file" accept=".txt,.md,.markdown,.epub,.pdf" class="hidden" />
+          </label>
+
+          <div id="uploaded-doc-badge" class="file-badge hidden">
+            <span id="uploaded-doc-label">Loaded book</span>
+            <button id="btn-clear-doc" type="button" title="Clear loaded file">✕ Clear</button>
+          </div>
+
+          <textarea
+            id="manuscript-text"
+            class="manuscript-input"
+            placeholder="Paste a paragraph, an article, or a full chapter here...&#10;&#10;Tip: Lines starting with &gt; automatically use your Quoted Passages voice."
+          ></textarea>
+
+          <div class="meta-row">
+            <div class="field" style="margin-bottom: 0;">
+              <label class="field-label" for="book-title">Audio Title (for filename)</label>
+              <input id="book-title" type="text" class="text-input" placeholder="e.g. Chapter 1 — The Tudor Crucible" />
+            </div>
+            <div class="field" style="margin-bottom: 0;">
+              <label class="field-label" for="quote-voice">Quoted Passages Voice (&gt; Quotes)</label>
+              <select id="quote-voice" class="select-input"></select>
+            </div>
+          </div>
+          <p class="privacy-note">
+            100% private &amp; subscription-free: audio renders directly on your device using your browser's GPU/CPU, so your text never leaves your computer.
+          </p>
+        </section>
+
+        <!-- Right Column: Voice & Generate -->
+        <aside class="sheet" aria-labelledby="settings-heading">
+          <div class="sheet-header">
+            <h2 id="settings-heading" class="sheet-title">2. Voice &amp; Download</h2>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="narrator-voice">Main Narrator Voice</label>
+            <div class="voice-picker-row">
+              <select id="narrator-voice" class="select-input"></select>
+              <button id="btn-preview-narrator" type="button" class="btn-secondary">Sample</button>
+            </div>
+            <p id="narrator-desc" class="voice-desc-hint"></p>
+            <audio id="narrator-preview-audio" class="audio-player hidden" style="margin-top: 10px;" controls></audio>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="speed-slider">
+              <span>Speaking Pace</span>
+              <span id="speed-readout" class="mono-stat">0.92x</span>
+            </label>
+            <input id="speed-slider" type="range" class="range-input" min="0.82" max="1.15" step="0.02" value="0.92" />
+          </div>
+
+          <div style="margin-top: 20px; display: flex; gap: 8px;">
+            <button id="btn-generate" type="button" class="btn-primary">Generate MP3 Audio</button>
+            <button id="btn-cancel" type="button" class="btn-secondary hidden">Stop</button>
+          </div>
+
+          <!-- Live Job Progress -->
+          <div id="job-progress-panel" class="job-panel hidden" aria-live="polite">
+            <div class="field-label" style="margin-bottom: 2px;">
+              <span id="job-step-label">Preparing neural voice...</span>
+              <span id="job-pct-label" class="mono-stat">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="job-progress-fill" class="progress-fill" style="width: 3%;"></div>
+            </div>
+            <span id="job-elapsed-label" class="mono-stat">Elapsed: 0s</span>
+          </div>
+
+          <!-- Error Banner -->
+          <div id="job-error-banner" class="status-banner is-error hidden"></div>
+
+          <!-- Finished Audio Card -->
+          <div id="job-result-card" class="result-card hidden">
+            <h3 id="result-title">Your Audio Is Ready</h3>
+            <audio id="result-audio-player" class="audio-player" controls></audio>
+            <div class="action-links">
+              <a id="result-download-mp3" class="link-btn" href="#" download="audio.mp3">Download MP3</a>
+              <a id="result-download-wav" class="link-btn is-outline" href="#" download="audio.wav">Download Lossless WAV</a>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Session Creations Shelf -->
+      <section id="recent-shelf" class="shelf-section hidden" aria-labelledby="recent-heading">
+        <div class="sheet-header">
+          <h2 id="recent-heading" class="sheet-title">Generated in This Session</h2>
+        </div>
+        <div id="recent-list" class="history-list"></div>
+      </section>
+    </main>
+
+    <!-- ===================================================================
+         TAB 2: MAKE A NEW VOICE
+         =================================================================== -->
+    <section id="panel-voices" class="tab-panel" role="tabpanel">
+      <div class="two-col-equal">
+        <!-- Left: Visual Voice Mixer -->
+        <div class="sheet">
+          <div class="sheet-header">
+            <h2 class="sheet-title">Mix a Custom Studio Voice</h2>
+            <span class="mono-stat">Instant · Saved in Browser</span>
+          </div>
+          <p class="brand-subtitle" style="margin-bottom: 18px;">
+            Combine any two studio-trained or base voices to sculpt your ideal narrator tone and pace.
+          </p>
+
+          <div class="field">
+            <label class="field-label" for="blend-v1">Primary Voice</label>
+            <select id="blend-v1" class="select-input"></select>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="blend-v2">Secondary Voice</label>
+            <select id="blend-v2" class="select-input"></select>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="blend-ratio">
+              <span>Voice Balance</span>
+              <span id="blend-ratio-label" class="mono-stat">70% Primary / 30% Secondary</span>
+            </label>
+            <input id="blend-ratio" type="range" class="range-input" min="10" max="90" step="5" value="70" />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="blend-speed">
+              <span>Default Speaking Pace</span>
+              <span id="blend-speed-label" class="mono-stat">0.93x</span>
+            </label>
+            <input id="blend-speed" type="range" class="range-input" min="0.84" max="1.10" step="0.01" value="0.93" />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="blend-name">Name Your New Voice</label>
+            <input id="blend-name" type="text" class="text-input" placeholder="e.g. Late Night Historian" />
+          </div>
+
+          <div style="display: flex; gap: 10px; margin-top: 18px;">
+            <button id="btn-preview-blend" type="button" class="btn-secondary" style="flex: 1;">Preview Mix</button>
+            <button id="btn-save-blend" type="button" class="btn-primary" style="flex: 1.4;">Save to My Voices</button>
+          </div>
+
+          <audio id="blend-preview-audio" class="audio-player hidden" style="margin-top: 14px;" controls></audio>
+          <div id="blend-status" class="status-banner hidden"></div>
+        </div>
+
+        <!-- Right: Match a Voice From Any Audio Clip -->
+        <div class="sheet">
+          <div class="sheet-header">
+            <h2 class="sheet-title">Match a Voice From Audio</h2>
+            <span class="mono-stat">MP3 · WAV · M4A</span>
+          </div>
+          <p class="brand-subtitle" style="margin-bottom: 18px;">
+            Drop a sample of any narrator you like. Voice Studio analyzes the speaker's vocal pitch, warmth, and cadence in your browser and builds a matched high-speed voice preset.
+          </p>
+
+          <label id="audio-dropzone" class="dropzone" for="voice-file-input">
+            <span class="dropzone-copy">
+              <strong id="audio-drop-label">Drop an audio clip here</strong> (or click to choose)
+            </span>
+            <span class="btn-secondary">Select Audio</span>
+            <input id="voice-file-input" type="file" accept=".mp3,.wav,.m4a,.ogg,.flac,.mp4" class="hidden" />
+          </label>
+
+          <div class="field">
+            <label class="field-label" for="custom-voice-name">Name This Voice</label>
+            <input id="custom-voice-name" type="text" class="text-input" placeholder="e.g. My Custom Narrator" />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="custom-voice-accent">Accent Style</label>
+            <select id="custom-voice-accent" class="select-input">
+              <option value="b">British / Irish / Commonwealth</option>
+              <option value="a">American / Canadian</option>
+            </select>
+          </div>
+
+          <button id="btn-build-voice" type="button" class="btn-primary">Analyze &amp; Create Fast Voice</button>
+
+          <div id="clone-status" class="status-banner hidden"></div>
+          <audio id="clone-preview-audio" class="audio-player hidden" style="margin-top: 14px;" controls></audio>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         TAB 3: WORD PRONUNCIATIONS
+         =================================================================== -->
+    <section id="panel-words" class="tab-panel" role="tabpanel">
+      <div class="sheet">
+        <div class="sheet-header">
+          <h2 class="sheet-title">Custom Word &amp; Name Pronunciations</h2>
+          <span class="mono-stat">Saved automatically in your browser</span>
+        </div>
+        <p class="brand-subtitle" style="margin-bottom: 18px;">
+          Have a tricky surname, historical place name, or acronym? Write how it sounds phonetically (e.g. <code>Mousehold</code> → <code>Mows hold</code>) and click <strong>Hear It</strong>.
+        </p>
+
+        <div class="meta-row" style="align-items: end; margin-top: 0;">
+          <div class="field" style="margin-bottom: 0;">
+            <label class="field-label" for="lex-word">Written Word or Phrase</label>
+            <input id="lex-word" type="text" class="text-input" placeholder="e.g. Rievaulx" />
+          </div>
+          <div class="field" style="margin-bottom: 0;">
+            <label class="field-label" for="lex-phonetic">How It Should Sound</label>
+            <div class="voice-picker-row">
+              <input id="lex-phonetic" type="text" class="text-input" placeholder="e.g. Ree voh" />
+              <button id="btn-test-lex" type="button" class="btn-secondary">Hear It</button>
+              <button id="btn-save-lex" type="button" class="btn-primary" style="width: auto; padding: 9px 18px;">Save</button>
+            </div>
+          </div>
+        </div>
+
+        <audio id="lex-preview-audio" class="audio-player hidden" style="margin-top: 14px;" controls></audio>
+        <div id="lex-status" class="status-banner hidden"></div>
+
+        <table class="lexicon-table" aria-label="Saved pronunciation rules">
+          <thead>
+            <tr>
+              <th>Word / Name</th>
+              <th>Spoken Pronunciation</th>
+              <th style="width: 90px;">Action</th>
+            </tr>
+          </thead>
+          <tbody id="lexicon-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

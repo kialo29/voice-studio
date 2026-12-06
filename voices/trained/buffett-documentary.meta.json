@@ -1,0 +1,79 @@
+{
+  "voice_name": "buffett-documentary",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/buffett-documentary.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "b",
+  "calibrated_speed": 0.98,
+  "reference_speaker": "buffett-documentary",
+  "clips_used": 1,
+  "optimization_evals": 6,
+  "metrics": {
+    "baseline_best_single_voice": "bm_lewis",
+    "baseline_single_loss": 1.0047,
+    "decoupled_warmstart_loss": 0.8153,
+    "final_manifold_loss": 0.7389,
+    "timbre_loss": 0.7513,
+    "prosody_loss": 0.7192,
+    "perceptual_distance_reduction_pct": 26.45,
+    "human_f0_median_hz": 145.7,
+    "fitted_f0_median_hz": 144.1,
+    "human_f0_iqr_semitones": 9.86,
+    "fitted_f0_iqr_semitones": 6.22,
+    "human_chest_warmth_db": -4.63,
+    "fitted_chest_warmth_db": -3.47
+  },
+  "initial_donors": {
+    "timbre": {
+      "am_onyx": 0.434,
+      "bm_daniel": 0.292,
+      "bm_lewis": 0.274
+    },
+    "prosody": {
+      "am_santa": 0.67,
+      "am_adam": 0.166,
+      "bm_lewis": 0.163
+    }
+  },
+  "manifold_neighbors": {
+    "nearest_timbre": [
+      {
+        "voice": "bm_lewis",
+        "l2_dist": 32.381
+      },
+      {
+        "voice": "bm_daniel",
+        "l2_dist": 33.698
+      },
+      {
+        "voice": "am_adam",
+        "l2_dist": 34.016
+      },
+      {
+        "voice": "am_liam",
+        "l2_dist": 36.998
+      }
+    ],
+    "nearest_prosody": [
+      {
+        "voice": "am_santa",
+        "l2_dist": 14.844
+      },
+      {
+        "voice": "am_adam",
+        "l2_dist": 31.804
+      },
+      {
+        "voice": "af_heart",
+        "l2_dist": 35.733
+      },
+      {
+        "voice": "bm_lewis",
+        "l2_dist": 37.293
+      }
+    ]
+  }
+}
