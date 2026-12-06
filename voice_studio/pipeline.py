@@ -1,9 +1,5 @@
 """
-End-to-End Multi-Voice Audiobook & Audio Production Pipeline.
-
-Supports:
-  1. Single-pass local rendering (chapters -> MP3s + mastered chaptered M4B + cover art + Google Drive upload)
-  2. Distributed shard rendering (`render_shard` + `merge_shards`) for the 16-runner GitHub Actions cloud farm
+End-to-End Multi-Voice Audiobook & Audio Production Pipeline (v2 Natural Cadence Edition).
 """
 from __future__ import annotations
 
@@ -24,7 +20,6 @@ from voice_studio.mastering import (
     master_audio_file,
     silence_samples,
     slugify_filename,
-    soft_fade_edges,
 )
 from voice_studio.normalizer import BookPlan, Chapter, Segment
 
@@ -98,16 +93,22 @@ def synthesize_segment_audio(
     quote_voice: Optional[str] = None,
     heading_voice: Optional[str] = None,
     speed: Optional[float] = None,
-    intra_chunk_pause_ms: int = 180,
 ) -> np.ndarray:
+    """
+    Synthesizes all intact sentences in `seg` and joins intra-paragraph sentences with
+    exact linguistically-planned human breath pauses (leaving the post-paragraph pause to chapter assembly).
+    """
     chosen_voice = select_segment_voice(seg, narrator_voice, quote_voice=quote_voice, heading_voice=heading_voice)
     parts: List[np.ndarray] = []
     chunks = seg.chunks or [seg.text]
+    pauses = seg.chunk_pauses_ms if len(seg.chunk_pauses_ms) == len(chunks) else [380] * len(chunks)
+
     for i, chunk_txt in enumerate(chunks):
         res = router.synthesize_chunk(chunk_txt, voice_spec=chosen_voice, speed=speed, use_cache=True)
-        parts.append(soft_fade_edges(res.audio))
+        parts.append(res.audio)
         if i < len(chunks) - 1:
-            parts.append(silence_samples(intra_chunk_pause_ms))
+            parts.append(silence_samples(pauses[i]))
+
     return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
 
 
@@ -115,21 +116,26 @@ def assemble_chapter_pcm(
     chapter: Chapter,
     seg_wavs: Dict[Tuple[int, int], Path],
 ) -> np.ndarray:
-    """Stitches synthesized per-segment WAVs for one chapter with natural breath & role-transition cadence."""
-    pieces: List[np.ndarray] = [silence_samples(650)]  # Gentle chapter lead-in breath
+    """
+    Stitches edge-trimmed per-segment WAVs for one chapter with exact Audible/BBC human cadence
+    and subtle -66 dBFS continuous studio room tone (zero 2.5s voids, zero clipped transitions).
+    """
+    pieces: List[np.ndarray] = [silence_samples(420)]
     prev_role: Optional[str] = None
 
     for s_idx, seg in enumerate(chapter.segments):
         wav_file = seg_wavs[(chapter.index, s_idx)]
         audio, _ = sf.read(str(wav_file), dtype="float32")
-        if prev_role is not None and prev_role != seg.role and "quote" in (prev_role, seg.role):
-            # Subtle dramatic breath before entering/leaving a primary-source blockquote
-            pieces.append(silence_samples(320))
+
+        # Gentle 180ms speaker-handoff breath before entering a primary-source blockquote
+        if prev_role is not None and prev_role != seg.role and seg.role == "quote":
+            pieces.append(silence_samples(180))
+
         pieces.append(audio)
         pieces.append(silence_samples(seg.pause_after_ms))
         prev_role = seg.role
 
-    pieces.append(silence_samples(1100))  # Chapter tail room
+    pieces.append(silence_samples(800))
     return np.concatenate(pieces)
 
 
@@ -143,9 +149,6 @@ def produce_audiobook(
     bitrate: str = "96k",
     only_chapters: Optional[List[int]] = None,
 ) -> dict:
-    """
-    Renders a full BookPlan locally into per-chapter mastered MP3s + a single chaptered M4B audiobook.
-    """
     out_dir.mkdir(parents=True, exist_ok=True)
     chapters_dir = out_dir / "chapters"
     seg_work_dir = out_dir / ".segments"
@@ -167,7 +170,7 @@ def produce_audiobook(
             SpinnerColumn(),
             TextColumn("[bold cyan]{task.description}"),
             BarColumn(),
-            TextColumn("{task.completed}/{task.total} chunks"),
+            TextColumn("{task.completed}/{task.total} sentences"),
             TimeElapsedColumn(),
             console=console,
         ) as progress:
@@ -188,7 +191,6 @@ def produce_audiobook(
     finally:
         router.close()
 
-    # Assemble & master chapters
     chapters_meta: List[ChapterAudioMeta] = []
     for ch in selected_chapters:
         ch_slug = slugify_filename(ch.title)
@@ -210,7 +212,6 @@ def produce_audiobook(
             )
         )
 
-    # Cover art + M4B packaging
     final_cover = cover_png
     if final_cover is None or not final_cover.exists():
         final_cover = out_dir / "cover.png"
@@ -227,7 +228,6 @@ def produce_audiobook(
         bitrate=bitrate,
     )
 
-    # Clean temporary segment WAVs
     for p in seg_work_dir.glob("*.wav"):
         p.unlink(missing_ok=True)
     try:
@@ -255,7 +255,6 @@ def render_shard_segments(
     quote_voice: Optional[str] = "archival-chronicler",
     speed: Optional[float] = None,
 ) -> int:
-    """Renders an assigned subset of (chapter_index, seg_index) items on a parallel cloud worker."""
     shard_out_dir.mkdir(parents=True, exist_ok=True)
     ch_lookup = {ch.index: ch for ch in plan.chapters}
     router = VoiceRouter()
@@ -285,7 +284,6 @@ def merge_rendered_shards(
     out_dir: Path,
     bitrate: str = "96k",
 ) -> dict:
-    """Assembles pre-synthesized segment WAVs from all parallel cloud shards into mastered MP3s + M4B."""
     out_dir.mkdir(parents=True, exist_ok=True)
     chapters_dir = out_dir / "chapters"
     chapters_dir.mkdir(parents=True, exist_ok=True)
@@ -340,6 +338,7 @@ def merge_rendered_shards(
         "cover_path": str(cover_path),
         "chapters_dir": str(chapters_dir),
         "chapter_files": [str(c.mp3_path) for c in chapters_meta],
+        "duration_ms_total": sum(c.duration_ms for c in chapters_meta),
         "duration_sec": round(total_dur_sec, 2),
         "chapters_count": len(chapters_meta),
     }

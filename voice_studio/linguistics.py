@@ -1,0 +1,481 @@
+"""
+Human Reading, Heteronym Disambiguation, Prosodic Emphasis & Cadence Director.
+
+Transforms raw written prose into human-phrased speech markup understood natively by
+Kokoro/Misaki (`[word](+1)` stress, `[word](/ipa/)` exact phonemes, `[word](#POS#)` tags)
+while keeping fallback plain text clean for non-Kokoro cloning engines.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Dict, List, Tuple
+
+BIBLE_BOOKS: Dict[str, str] = {
+    "Gen": "Genesis",
+    "Exod": "Exodus",
+    "Ex": "Exodus",
+    "Lev": "Leviticus",
+    "Num": "Numbers",
+    "Deut": "Deuteronomy",
+    "Josh": "Joshua",
+    "Judg": "Judges",
+    "1 Sam": "First Samuel",
+    "2 Sam": "Second Samuel",
+    "1 Kgs": "First Kings",
+    "2 Kgs": "Second Kings",
+    "1 Chr": "First Chronicles",
+    "2 Chr": "Second Chronicles",
+    "Neh": "Nehemiah",
+    "Ps": "Psalms",
+    "Pss": "Psalms",
+    "Prov": "Proverbs",
+    "Eccl": "Ecclesiastes",
+    "Isa": "Isaiah",
+    "Jer": "Jeremiah",
+    "Ezek": "Ezekiel",
+    "Dan": "Daniel",
+    "Hos": "Hosea",
+    "Hab": "Habakkuk",
+    "Zech": "Zechariah",
+    "Mal": "Malachi",
+    "Matt": "Matthew",
+    "Mk": "Mark",
+    "Lk": "Luke",
+    "Jn": "John",
+    "Rom": "Romans",
+    "1 Cor": "First Corinthians",
+    "2 Cor": "Second Corinthians",
+    "Gal": "Galatians",
+    "Eph": "Ephesians",
+    "Phil": "Philippians",
+    "Col": "Colossians",
+    "1 Thess": "First Thessalonians",
+    "2 Thess": "Second Thessalonians",
+    "1 Tim": "First Timothy",
+    "2 Tim": "Second Timothy",
+    "Heb": "Hebrews",
+    "Jas": "James",
+    "1 Pet": "First Peter",
+    "2 Pet": "Second Peter",
+    "1 John": "First John",
+    "2 John": "Second John",
+    "3 John": "Third John",
+    "Rev": "Revelation",
+}
+
+DECADE_WORDS = {
+    "00": "hundreds",
+    "10": "tens",
+    "20": "twenties",
+    "30": "thirties",
+    "40": "forties",
+    "50": "fifties",
+    "60": "sixties",
+    "70": "seventies",
+    "80": "eighties",
+    "90": "nineties",
+}
+
+CENTURY_PREFIX_WORDS = {
+    10: "ten",
+    11: "eleven",
+    12: "twelve",
+    13: "thirteen",
+    14: "fourteen",
+    15: "fifteen",
+    16: "sixteen",
+    17: "seventeen",
+    18: "eighteen",
+    19: "nineteen",
+    20: "twenty",
+}
+
+# Hyphenated prefixes where keeping/joining without space is natural, vs compound modifiers that must breathe
+SPELLED_TENS = frozenset(
+    ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+)
+
+METRIC_UNITS = {
+    "km": ("kilometer", "kilometers"),
+    "mm": ("millimeter", "millimeters"),
+    "cm": ("centimeter", "centimeters"),
+    "kg": ("kilogram", "kilograms"),
+    "mg": ("milligram", "milligrams"),
+    "g": ("gram", "grams"),
+    "ha": ("hectare", "hectares"),
+}
+
+
+@dataclass
+class PhrasedSentence:
+    """A single prosodically intact sentence with its human post-sentence breath pause."""
+
+    text: str
+    pause_after_ms: int
+
+
+def patch_misaki_lexicon(g2p) -> None:
+    """
+    Fixes upstream dictionary bugs inside `misaki`'s `us_gold.json` / `gb_gold.json` in memory:
+      1. `read` had `'VBP': 'ɹˈɛd'` (past tense!) instead of `'VBP': 'ɹˈiːd'` (present tense!).
+      2. `St` had no entry (`None`), causing `St Mary` / `St Paul` to drop or fall back to 'Street'.
+    """
+    golds = getattr(getattr(g2p, "lexicon", None), "golds", None)
+    if not isinstance(golds, dict):
+        return
+    british = bool(getattr(g2p, "british", False))
+
+    for key in ("read", "Read"):
+        entry = golds.get(key)
+        if isinstance(entry, dict) and entry.get("VBP") == "ɹˈɛd":
+            entry["VBP"] = "ɹˈiːd"
+
+    saint_ipa = "sˈAnt" if not british else "sˈAnt"
+    golds.setdefault("St", saint_ipa)
+    golds.setdefault("st", saint_ipa)
+
+
+def strip_markup_for_plain_cloner(text: str) -> str:
+    """Strips Kokoro `[word](+1)` / `[word](/ipa/)` / `[word](#POS#)` annotations for non-Kokoro engines."""
+    return re.sub(r"\[([^\]]+)\]\((?:[+-]?\d+(?:\.\d+)?|/[^)]*/|#[^)]*#)\)", r"\1", text)
+
+
+def convert_italics_to_emphasis(text: str) -> str:
+    """
+    Converts authorial italic emphasis (`*word*` or `***word***`, 1-3 words) into
+    native Kokoro/Misaki `[word](+1)` / `[word](+2)` primary pitch-and-duration stress,
+    while stripping bold/longer title italics cleanly.
+    """
+    # Bold+italic ***word*** -> strong contrastive stress (+2) on 1-2 word spans
+    def _strong_repl(m: re.Match) -> str:
+        inner = m.group(1).strip()
+        words = inner.split()
+        if 1 <= len(words) <= 2 and all(re.fullmatch(r"[A-Za-z'-]+", w) for w in words):
+            return " ".join(f"[{w}](+2)" for w in words)
+        return inner
+
+    text = re.sub(r"\*{3}([^*]+)\*{3}", _strong_repl, text)
+
+    # Bold **...** -> strip stars (headings/key terms shouldn't shout every word)
+    text = re.sub(r"\*{2}([^*]+)\*{2}", r"\1", text)
+
+    # Single italic *word* -> natural contrastive stress (+1) if 1-3 words (longer spans are book titles)
+    def _italic_repl(m: re.Match) -> str:
+        inner = m.group(1).strip()
+        words = inner.split()
+        if 1 <= len(words) <= 3 and all(re.fullmatch(r"[A-Za-z'-]+", w) for w in words):
+            return " ".join(f"[{w}](+1)" for w in words)
+        return inner
+
+    text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", _italic_repl, text)
+    text = re.sub(r"(?<!\w)_([^_]+)_(?!\w)", _italic_repl, text)
+    return text
+
+
+def expand_decades_years_and_units(text: str) -> str:
+    """Converts decades, short year spans, radiocarbon, units, and Saint/Bible refs to human speech."""
+    # 1. Radiocarbon & isotopes: ¹⁴C -> carbon-14, δ¹⁸O -> delta oxygen-18
+    text = text.replace("¹⁴C", "carbon-14").replace("14C", "carbon-14")
+    text = text.replace("δ¹⁸O", "delta oxygen-18").replace("δ¹³C", "delta carbon-13")
+    text = text.replace("±", " plus or minus ")
+    text = re.sub(r"(\d)°\s*N\b", r"\1 degrees North", text)
+    text = re.sub(r"(\d)°\s*S\b", r"\1 degrees South", text)
+    text = re.sub(r"(\d)°\s*E\b", r"\1 degrees East", text)
+    text = re.sub(r"(\d)°\s*W\b", r"\1 degrees West", text)
+    text = re.sub(r"(\d)°C\b", r"\1 degrees Celsius", text)
+    text = text.replace("²", " squared").replace("³", " cubed")
+
+    # 2. Abbreviated two-digit year ranges: 1536–37 -> 1536 to 1537 (so TTS says "fifteen thirty-seven", not "thirty-seven")
+    def _year_span(m: re.Match) -> str:
+        y1, tail2 = m.group(1), m.group(2)
+        century = y1[:2]
+        if int(tail2) > int(y1[2:]):
+            return f"{y1} to {century}{tail2}"
+        return f"{y1} to {tail2}"
+
+    text = re.sub(r"\b(1[0-9]{3}|20[0-9]{2})\s*[–-]\s*([0-9]{2})\b", _year_span, text)
+
+    # Round historical hundreds before BCE/CE: 1200 BCE -> twelve hundred B.C.E.
+    def _round_century_era(m: re.Match) -> str:
+        prefix = int(m.group(1))
+        era = m.group(2)
+        word = CENTURY_PREFIX_WORDS.get(prefix)
+        if word:
+            return f"{word} hundred {era}"
+        return m.group(0)
+
+    text = re.sub(r"\b(1[1-9])\d{0}00\s+(B\.?C\.?E?\.?|C\.?E\.?|A\.?D\.?)\b", _round_century_era, text)
+
+    # Decades: 1530s -> fifteen thirties, 1900s -> nineteen hundreds, 2020s -> twenty twenties
+    def _decade_repl(m: re.Match) -> str:
+        c_num = int(m.group(1))
+        dec = m.group(2)
+        c_word = CENTURY_PREFIX_WORDS.get(c_num)
+        d_word = DECADE_WORDS.get(dec)
+        if c_word and d_word:
+            return f"{c_word} {d_word}"
+        return m.group(0)
+
+    text = re.sub(r"\b(1[0-9]|20)([0-9]0)s\b", _decade_repl, text)
+
+    # 3. Saint vs Street: "St. Mary" / "St Paul" / "St Keverne" -> "Saint Mary"
+    text = re.sub(r"\bSt\.?\s+([A-Z][a-z]+)", r"Saint \1", text)
+    text = re.sub(r"\bJPs\b", "Justices of the Peace", text)
+    text = re.sub(r"\bMPs\b", "Members of Parliament", text)
+
+    # 4. Biblical citations when spoken inline: e.g. "1 Kgs 16:23–28" or "Gen 1:1–2"
+    for abbr, full_book in sorted(BIBLE_BOOKS.items(), key=lambda kv: -len(kv[0])):
+        pattern = rf"\b{re.escape(abbr)}\.?\s+(\d+):(\d+)(?:\s*[–-]\s*(\d+))?\b"
+        text = re.sub(
+            pattern,
+            lambda m, fb=full_book: (
+                f"{fb} chapter {m.group(1)}, verses {m.group(2)} to {m.group(3)}"
+                if m.group(3)
+                else f"{fb} chapter {m.group(1)}, verse {m.group(2)}"
+            ),
+            text,
+        )
+
+    # 5. Metric & chronological units
+    def _unit_repl(m: re.Match) -> str:
+        num_str, unit = m.group(1), m.group(2)
+        singular, plural = METRIC_UNITS[unit]
+        try:
+            val = float(num_str.replace(",", ""))
+        except ValueError:
+            val = 2.0
+        return f"{num_str} {singular if abs(val) == 1.0 else plural}"
+
+    text = re.sub(r"\b(\d[\d,]*(?:\.\d+)?)\s*(km|mm|cm|kg|mg|g|ha)\b", _unit_repl, text)
+    text = re.sub(r"\b(\d[\d,]*(?:\.\d+)?)\s*BP\b", r"\1 years before present", text)
+
+    return text
+
+
+def demash_compound_hyphens(text: str) -> str:
+    """
+    Prevents `misaki` from mashing hyphenated modifiers (`sixteenth-century` -> `sˌɪkstˈiːnθsˌɛnʧʊɹi`)
+    into slurred single tokens without primary word stress, while preserving spelled numbers (`ninety-one`)
+    and `[word](...)` phoneme links.
+    """
+    protected: List[str] = []
+
+    def _stash(m: re.Match) -> str:
+        protected.append(m.group(0))
+        return f"__VSLINK{len(protected) - 1}__"
+
+    text = re.sub(r"\[[^\]]+\]\([^)]+\)", _stash, text)
+
+    def _hyphen_repl(m: re.Match) -> str:
+        left, right = m.group(1), m.group(2)
+        if left.lower() in SPELLED_TENS:
+            return f"{left}-{right}"  # Keep twenty-one .. ninety-nine hyphenated
+        if left.lower() in ("re", "co", "pre", "non", "anti", "pro", "post", "sub", "inter", "counter", "semi", "quasi", "ultra", "micro", "macro"):
+            # True bound prefixes read smoothly when separated cleanly if followed by a capitalized word or long stem
+            if right[0].isupper() or len(right) >= 7:
+                return f"{left} {right}"
+            return f"{left}-{right}"
+        return f"{left} {right}"
+
+    # Apply repeatedly for multi-hyphen chains like state-of-the-art
+    for _ in range(3):
+        text = re.sub(r"\b([A-Za-z]{2,})-([A-Za-z]{2,})\b", _hyphen_repl, text)
+
+    for idx, orig in enumerate(protected):
+        text = text.replace(f"__VSLINK{idx}__", orig)
+    return text
+
+
+def disambiguate_heteronyms(sentence: str, british: bool = True) -> str:
+    """
+    Resolves context-dependent English heteronyms (`read`, `lead`, `live`, `wind`, `wound`,
+    `tear`, `bow`, `minute`, `rebel`, `moderate`, `separate`, `deliberate`, etc.) using
+    surrounding grammatical & semantic cues.
+    """
+    # Temporarily stash existing `[word](...)` links so we never double-wrap them
+    stashed: List[str] = []
+
+    def _save_link(m: re.Match) -> str:
+        stashed.append(m.group(0))
+        return f"__VSPROT{len(stashed) - 1}__"
+
+    s = re.sub(r"\[[^\]]+\]\([^)]+\)", _save_link, sentence)
+
+    # 1. `read`: present/infinitive /ɹˈiːd/ vs past/participle /ɹˈɛd/
+    # Auxiliary/participle triggers -> /ɹˈɛd/
+    s = re.sub(
+        r"\b(have|has|had|having|was|were|been|being|widely|well|little|rarely)\s+(?:also\s+|never\s+|ever\s+|already\s+)?(read)\b",
+        lambda m: m.group(0)[:-4] + "[read](/ɹˈɛd/)",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Modal/infinitive triggers -> /ɹˈiːd/
+    s = re.sub(
+        r"\b(to|will|would|can|could|may|might|must|shall|should|do|does|did)\s+(?:not\s+|never\s+|also\s+)?(read)\b",
+        lambda m: m.group(0)[:-4] + "[read](/ɹˈiːd/)",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Remaining bare `read`: check if sentence is anchored in past historical narrative without present verbs
+    if re.search(r"\bread\b", s):
+        has_present_anchor = bool(
+            re.search(r"\b(is|are|emerges|shows|reveals|proves|demonstrates|means|today|now|when we|if we|if you)\b", s, flags=re.IGNORECASE)
+        )
+        has_past_anchor = bool(
+            re.search(r"\b(yesterday|aloud|once|in\s+1\d{3}|in\s+\d{3}\s+B\.?C)\b", s, flags=re.IGNORECASE)
+            or re.search(r"\b\w+ed\b", s)
+        )
+        target_ipa = "/ɹˈɛd/" if (has_past_anchor and not has_present_anchor) else "/ɹˈiːd/"
+        s = re.sub(r"\bread\b", f"[read]({target_ipa})", s)
+
+    # 2. `lead`: chemical metal /lˈɛd/ vs verb/leader /lˈiːd/
+    s = re.sub(
+        r"\b(lead)\s+(isotopes?|ores?|mines?|mining|pipes?|weights?|shot|bullets?|roofs?|sheeting|glaze|poisoning|smelting|ingots?|seals?|tablets?|coffins?)\b",
+        r"[lead](/lˈɛd/) \2",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"\b(molten|heavy|pure|white|red|metallic|roman|copper\s+and|tin\s+and|silver\s+and)\s+(lead)\b",
+        r"\1 [lead](/lˈɛd/)",
+        s,
+        flags=re.IGNORECASE,
+    )
+
+    # 3. `rebel`: verb /ɹɪbˈɛl/ vs noun/adj /ɹˈɛbᵊl/
+    s = re.sub(
+        r"\b(to|will|would|did|might|dare|who|they)\s+(rebel)\b",
+        r"\1 [rebel](#VERB#)",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"\b(rebel)\s+(against)\b", r"[rebel](#VERB#) \2", s, flags=re.IGNORECASE)
+
+    # 4. `wound`: injury /wˈuːnd/ vs coiled /wˈWnd/
+    s = re.sub(r"\b(wound)\s+(up|around|tightly|back|down)\b", r"[wound](/wˈWnd/) \2", s, flags=re.IGNORECASE)
+    s = re.sub(
+        r"\b(a|an|the|his|her|their|mortal|deep|open|flesh|fatal|fresh)\s+(wound)\b",
+        r"\1 [wound](/wˈuːnd/)",
+        s,
+        flags=re.IGNORECASE,
+    )
+
+    # 5. `minute`: tiny /mInˈjuːt/ (GB) or /mInˈuːt/ (US) vs 60-second /mˈɪnɪt/
+    minute_adj_ipa = "/mInˈjuːt/" if british else "/mInˈuːt/"
+    s = re.sub(
+        r"\b(minute)\s+(details?|fractions?|amounts?|differences?|quantities|changes?|particles?|traces?|variations?)\b",
+        rf"[minute]({minute_adj_ipa}) \2",
+        s,
+        flags=re.IGNORECASE,
+    )
+
+    # 6. `tear` / `tears`: rip vs weeping
+    tear_verb_ipa = "/tˈɛː/" if british else "/tˈɛɹ/"
+    s = re.sub(
+        r"\b(tear)\s+(down|apart|up|through|open|away)\b",
+        rf"[tear]({tear_verb_ipa}) \2",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"\bwear\s+and\s+tear\b", f"wear and [tear]({tear_verb_ipa})", s, flags=re.IGNORECASE)
+
+    # 7. `bow`: weapon /bˈQ/ (GB) / /bˈO/ (US) vs bend /bˈW/
+    bow_weapon_ipa = "/bˈQ/" if british else "/bˈO/"
+    s = re.sub(r"\b(bow)\s+and\s+(arrows?)\b", rf"[bow]({bow_weapon_ipa}) and \2", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b(composite|drawn|archer's|hunting)\s+(bow)\b", rf"\1 [bow]({bow_weapon_ipa})", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b(bow)\s+(down|before|to)\b", r"[bow](/bˈW/) \2", s, flags=re.IGNORECASE)
+
+    # 8. `-ate` adjective/noun vs verb (`moderate`, `separate`, `deliberate`, `intimate`, `articulate`, `legitimate`)
+    s = re.sub(
+        r"\b(a|an|the|as|very|more|most|quite)\s+(moderate|separate|deliberate|intimate|articulate|legitimate|elaborate|appropriate)\b",
+        r"\1 [\2](#ADJ#)",
+        s,
+        flags=re.IGNORECASE,
+    )
+
+    for idx, orig in enumerate(stashed):
+        s = s.replace(f"__VSPROT{idx}__", orig)
+    return s
+
+
+def smooth_punctuation_for_natural_flow(sentence: str) -> str:
+    """
+    Prevents robotic mid-sentence pauses caused by over-punctuated written text:
+      1. Drops comma after ultra-short 2-word year intros ('In 1536, the...' -> 'In 1536 the...')
+         so the narrator flows naturally into the subject without a 350ms halt.
+      2. Normalizes spaced em-dashes and double-hyphens cleanly.
+    """
+    s = sentence.strip()
+    # Short temporal opener: "In 1536, the" or "By 1569, Elizabeth" -> smooth flow without hard stop
+    s = re.sub(r"^(In|By|After|Before|Around|From|Until)\s+(\d{3,4}),\s+", r"\1 \2 ", s)
+    s = re.sub(r"^(In)\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{3,4}),\s+", r"\1 \2 \3 ", s)
+    return s
+
+
+def compute_sentence_pause_ms(sentence: str, is_last_in_para: bool, para_pause_ms: int) -> int:
+    """
+    Calculates human breath pause after a sentence based on terminal punctuation and length.
+    """
+    if is_last_in_para:
+        # If paragraph ends with a colon introducing a blockquote/list, keep pause expectant (~480ms), not sluggish
+        if sentence.rstrip().endswith(":"):
+            return min(para_pause_ms, 480)
+        return para_pause_ms
+
+    plain = strip_markup_for_plain_cloner(sentence).strip()
+    words = len(plain.split())
+    end_char = plain[-1] if plain else "."
+    if end_char in ("?", "!"):
+        return 460
+    if end_char in (":", ";"):
+        return 320
+    # Period: scale breath naturally with sentence length
+    if words <= 10:
+        return 310
+    if words <= 24:
+        return 380
+    return 440
+
+
+def plan_sentences_with_cadence(
+    normalized_paragraph: str,
+    para_pause_ms: int = 680,
+    max_sentence_chars: int = 430,
+    british: bool = True,
+) -> List[PhrasedSentence]:
+    """
+    Splits a paragraph into prosodically intact single sentences (NEVER splitting at commas!),
+    applies contextual heteronym disambiguation & punctuation smoothing, and assigns exact breath pauses.
+    """
+    text = normalized_paragraph.strip()
+    if not text:
+        return []
+
+    # Protect abbreviations before sentence splitting
+    protected = re.sub(r"\b(B\.C\.E\.|C\.E\.|A\.D\.|B\.C\.|Mr\.|Mrs\.|Dr\.|Prof\.|Rev\.|Gen\.|Col\.|Capt\.|Lt\.|vs\.)", lambda m: m.group(0).replace(".", "<DOT>"), text)
+    raw_sents = [s.replace("<DOT>", ".").strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"“'(\[])", protected) if s.strip()]
+    if not raw_sents:
+        raw_sents = [text]
+
+    planned: List[PhrasedSentence] = []
+    for idx, sent in enumerate(raw_sents):
+        is_last = idx == len(raw_sents) - 1
+        sent = smooth_punctuation_for_natural_flow(sent)
+        sent = disambiguate_heteronyms(sent, british=british)
+
+        # Only split a runaway sentence (>430 chars) at major discourse breaks (; : —), NEVER at commas
+        plain_len = len(strip_markup_for_plain_cloner(sent))
+        if plain_len > max_sentence_chars:
+            clauses = [c.strip() for c in re.split(r"(?<=[;:])\s+|\s+—\s+", sent) if c.strip()]
+            if len(clauses) > 1:
+                for c_i, cl in enumerate(clauses):
+                    c_last = c_i == len(clauses) - 1
+                    p_ms = compute_sentence_pause_ms(cl, is_last_in_para=(is_last and c_last), para_pause_ms=para_pause_ms) if c_last else 210
+                    planned.append(PhrasedSentence(text=cl, pause_after_ms=p_ms))
+                continue
+
+        pause_ms = compute_sentence_pause_ms(sent, is_last_in_para=is_last, para_pause_ms=para_pause_ms)
+        planned.append(PhrasedSentence(text=sent, pause_after_ms=pause_ms))
+
+    return planned

@@ -1,5 +1,6 @@
 """
-Broadcast Audiobook Mastering, Cover Art Generator & Chaptered M4B Compiler.
+Broadcast Audiobook Mastering, Silence Trimming, Intra-Sentence Pause Tamer,
+Room-Tone Generator & Chaptered M4B Compiler.
 """
 from __future__ import annotations
 
@@ -19,17 +20,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 SAMPLE_RATE = 24000
 
-# Studio mastering filter chain:
-# - 70 Hz highpass removes sub-bass rumble
-# - +1.2 dB @ 180 Hz adds warm chest resonance
-# - +0.8 dB @ 3.8 kHz adds crisp articulation clarity
-# - EBU R128 / Audible ACX loudness target (-18 LUFS, -3.0 dBTP, LRA 9)
 MASTERING_AF = (
     "highpass=f=70,"
     "equalizer=f=180:t=q:w=1.2:g=1.2,"
     "equalizer=f=3800:t=q:w=1.5:g=0.8,"
     "loudnorm=I=-18:TP=-3.0:LRA=9"
 )
+
+_ROOM_RNG = np.random.default_rng(42)
 
 
 @dataclass
@@ -41,9 +39,128 @@ class ChapterAudioMeta:
     duration_ms: int
 
 
-def silence_samples(duration_ms: int, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+def silence_samples(
+    duration_ms: int,
+    sample_rate: int = SAMPLE_RATE,
+    room_tone_db: float = -66.0,
+) -> np.ndarray:
+    """
+    Generates natural studio room-air pause samples instead of harsh -inf dBFS digital mute,
+    keeping headphone listening continuous and organic across sentences.
+    """
     n = max(0, int(round(sample_rate * (duration_ms / 1000.0))))
-    return np.zeros(n, dtype=np.float32)
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+    amp = float(10.0 ** (room_tone_db / 20.0))
+    # Gentle 1-pole low-passed warm air noise (~400 Hz rolloff)
+    white = _ROOM_RNG.standard_normal(n).astype(np.float32)
+    out = np.empty(n, dtype=np.float32)
+    alpha = 0.08
+    acc = 0.0
+    for idx in range(n):
+        acc = (1.0 - alpha) * acc + alpha * float(white[idx])
+        out[idx] = acc
+    rms = float(np.sqrt(np.mean(out * out)) + 1e-9)
+    out = (out / rms) * amp
+    return soft_fade_edges(out, fade_ms=6, sample_rate=sample_rate)
+
+
+def trim_utterance_edges(
+    audio: np.ndarray,
+    sample_rate: int = SAMPLE_RATE,
+    threshold_db: float = -43.0,
+    pad_start_ms: int = 18,
+    pad_end_ms: int = 34,
+) -> Tuple[np.ndarray, float]:
+    """
+    Trims arbitrary neural-TTS leading & trailing silence down to exact natural onset/release pads.
+    Returns `(trimmed_audio, trimmed_leading_seconds)` so word timestamps stay millisecond-accurate.
+    """
+    if len(audio) == 0:
+        return audio, 0.0
+
+    win = max(64, int(sample_rate * 0.010))  # 10ms energy window
+    thresh = float(10.0 ** (threshold_db / 20.0))
+    sq = audio * audio
+    kernel = np.ones(win, dtype=np.float32) / float(win)
+    env = np.sqrt(np.convolve(sq, kernel, mode="same"))
+
+    active = np.flatnonzero(env > thresh)
+    if len(active) == 0:
+        return audio, 0.0
+
+    pad_s = int(sample_rate * (pad_start_ms / 1000.0))
+    pad_e = int(sample_rate * (pad_end_ms / 1000.0))
+    start_idx = max(0, int(active[0]) - pad_s)
+    end_idx = min(len(audio), int(active[-1]) + pad_e)
+
+    trimmed = soft_fade_edges(audio[start_idx:end_idx], fade_ms=6, sample_rate=sample_rate)
+    return trimmed, start_idx / float(sample_rate)
+
+
+def tame_internal_pauses(
+    audio: np.ndarray,
+    text: str,
+    sample_rate: int = SAMPLE_RATE,
+    threshold_db: float = -44.0,
+) -> np.ndarray:
+    """
+    Prevents unnatural mid-sentence pauses (e.g. 350-420ms dead stops after lightweight commas)
+    inside a single sentence while preserving natural consonant stops and clause breaths:
+      - Ordinary comma-only sentence: caps internal dead gaps at 160ms
+      - Sentence with `;`, `:`, or `—`: caps internal dead gaps at 245ms
+    Uses smooth Hann crossfades so zero clicks or phase jumps occur.
+    """
+    if len(audio) < int(sample_rate * 0.5):
+        return audio
+
+    has_heavy_break = any(sym in text for sym in ("—", ";", ":"))
+    max_gap_ms = 245 if has_heavy_BRK(text) else 160 if not has_heavy_break else 245
+    max_gap = int(sample_rate * (max_gap_ms / 1000.0))
+    xfade = int(sample_rate * 0.010)  # 10ms smooth crossfade
+
+    win = max(64, int(sample_rate * 0.010))
+    thresh = float(10.0 ** (threshold_db / 20.0))
+    env = np.sqrt(np.convolve(audio * audio, np.ones(win, dtype=np.float32) / float(win), mode="same"))
+    is_silent = env <= thresh
+
+    # Locate contiguous internal silent runs
+    pieces: List[np.ndarray] = []
+    n = len(audio)
+    cursor = 0
+    i = 0
+    while i < n:
+        if not is_silent[i]:
+            i += 1
+            continue
+        run_start = i
+        while i < n and is_silent[i]:
+            i += 1
+        run_end = i
+        run_len = run_end - run_start
+
+        # Only tame internal gaps (skip very start/end of buffer) that exceed max_gap + 2*xfade
+        if run_start > win and run_end < (n - win) and run_len > (max_gap + 2 * xfade):
+            keep_half = max_gap // 2
+            left_end = run_start + keep_half + xfade
+            right_start = run_end - keep_half - xfade
+
+            pieces.append(audio[cursor : left_end - xfade])
+            # Crossfade xfade samples between left tail and right head
+            fade_out = 0.5 * (1.0 + np.cos(np.linspace(0, np.pi, xfade, dtype=np.float32)))
+            fade_in = 1.0 - fade_out
+            blended = audio[left_end - xfade : left_end] * fade_out + audio[right_start : right_start + xfade] * fade_in
+            pieces.append(blended)
+            cursor = right_start + xfade
+
+    if not pieces:
+        return audio
+    pieces.append(audio[cursor:])
+    return np.concatenate(pieces)
+
+
+def has_heavy_BRK(text: str) -> bool:
+    return any(sym in text for sym in ("—", ";", ":", "…", "..."))
 
 
 def resample_if_needed(audio: np.ndarray, orig_sr: int, target_sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -58,7 +175,6 @@ def resample_if_needed(audio: np.ndarray, orig_sr: int, target_sr: int = SAMPLE_
 
 
 def soft_fade_edges(audio: np.ndarray, fade_ms: int = 8, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
-    """Applies tiny 8ms cosine edge fades on chunks to eliminate zero-crossing clicks."""
     n_fade = min(int(sample_rate * fade_ms / 1000.0), len(audio) // 4)
     if n_fade <= 1:
         return audio
@@ -75,7 +191,6 @@ def master_audio_file(
     bitrate: str = "128k",
     apply_mastering: bool = True,
 ) -> float:
-    """Masters a WAV into MP3/WAV/M4A via FFmpeg and returns exact output duration in seconds."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(in_wav)]
     if apply_mastering:
@@ -135,12 +250,10 @@ def generate_audiobook_cover(
     out_png: Path,
     subtitle: str = "UNABRIDGED AUDIOBOOK EDITION",
 ) -> Path:
-    """Creates a clean 1400x1400 classic publisher-style square audiobook cover."""
     size = 1400
     img = Image.new("RGB", (size, size), (18, 24, 38))
     draw = ImageDraw.Draw(img)
 
-    # Subtle vertical gradient
     for y in range(size):
         t = y / size
         r = int(16 + 14 * t)
@@ -148,7 +261,6 @@ def generate_audiobook_cover(
         b = int(38 + 26 * t)
         draw.line([(0, y), (size, y)], fill=(r, g, b))
 
-    # Classic double-rule gold frame
     gold = (206, 169, 104)
     muted = (158, 170, 190)
     cream = (244, 240, 232)
@@ -159,18 +271,15 @@ def generate_audiobook_cover(
     font_title = _load_font(76, bold=True)
     font_author = _load_font(42, bold=False)
 
-    # Top kicker
     draw.text((size // 2, 175), subtitle.upper(), fill=gold, font=font_kicker, anchor="mm")
     draw.line([(size // 2 - 180, 215), (size // 2 + 180, 215)], fill=gold, width=2)
 
-    # Wrapped Book Title
     wrapped = textwrap.wrap(title.strip(), width=20)[:6]
     line_h = 96
     start_y = size // 2 - ((len(wrapped) - 1) * line_h) // 2 - 30
     for idx, ln in enumerate(wrapped):
         draw.text((size // 2, start_y + idx * line_h), ln, fill=cream, font=font_title, anchor="mm")
 
-    # Bottom Author
     draw.line([(size // 2 - 120, size - 255), (size // 2 + 120, size - 255)], fill=gold, width=2)
     author_label = (author or "Voice Studio").strip()
     draw.text((size // 2, size - 190), author_label, fill=muted, font=font_author, anchor="mm")
@@ -198,10 +307,6 @@ def compile_m4b_audiobook(
     cover_png: Optional[Path] = None,
     bitrate: str = "96k",
 ) -> Tuple[Path, float]:
-    """
-    Concatenates mastered chapter audio into a single chaptered .m4b audiobook
-    with clickable chapter markers, embedded cover art, and Apple Books tags.
-    """
     out_m4b.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="voice_studio_m4b_") as tmpdir:
@@ -274,13 +379,12 @@ def compile_m4b_audiobook(
         ]
         subprocess.run(cmd, check=True)
 
-    # Embed square cover art + Apple Books 'Audiobook' media kind (stik = 2)
     mp4 = MP4(str(out_m4b))
     mp4["\xa9nam"] = [title]
     mp4["\xa9alb"] = [title]
     mp4["\xa9ART"] = [author]
     mp4["\xa9gen"] = ["Audiobook"]
-    mp4["stik"] = [2]  # 2 = Audiobook in iTunes / Apple Books / BookPlayer
+    mp4["stik"] = [2]
     if cover_png and cover_png.exists():
         mp4["covr"] = [MP4Cover(cover_png.read_bytes(), imageformat=MP4Cover.FORMAT_PNG)]
     mp4.save()

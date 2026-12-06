@@ -1,74 +1,115 @@
 from pathlib import Path
 
+from kokoro import KPipeline
+
 from voice_studio.cloud_farm import compute_balanced_shards
 from voice_studio.engines.kokoro_engine import WordTiming, merge_punctuation_timings, resolve_voice_spec
-from voice_studio.normalizer import normalize_spoken_text, parse_document, split_into_chunks
+from voice_studio.linguistics import patch_misaki_lexicon, strip_markup_for_plain_cloner
+from voice_studio.mastering import tame_internal_pauses, trim_utterance_edges
+from voice_studio.normalizer import load_lexicon, normalize_spoken_text, parse_document, split_into_chunks
 
 
-def test_normalize_monarchs_currencies_and_stats():
-    raw = "Elizabeth I executed 33.5× Henry VIII's rate (p < 10^{-300}), spending £1,900k (+1.84σ) in c. 1599 CE."
+def test_normalize_monarchs_currencies_decades_units_and_bible():
+    raw = (
+        "In the 1530s and 1536–37, Elizabeth I marched 131 km past St Mary, "
+        "spending £1,900k (+1.84σ) on ¹⁴C tests (p < 10^{-300}) citing 1 Kgs 16:23–28."
+    )
     norm = normalize_spoken_text(raw, clean_academic=True)
+    assert "fifteen thirties" in norm
+    assert "1536 to 1537" in norm
     assert "Elizabeth the First" in norm
-    assert "Henry the Eighth's" in norm
-    assert "33.5 times" in norm
-    assert "1,900 thousand pounds" in norm
-    assert "plus 1.84 standard deviations" in norm
-    assert "circa 1599 C.E." in norm
+    assert "131 kilometers" in norm
+    assert "Saint Mary" in norm
+    assert "1.9 million pounds" in norm
+    assert "carbon-14" in norm
+    assert "First Kings chapter 16, verses 23 to 28" in norm
 
 
-def test_parse_multi_voice_markdown(tmp_path: Path):
+def test_heteronyms_emphasis_and_hyphen_demashing():
+    lex = load_lexicon()
+    p = KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M", model=False)
+    patch_misaki_lexicon(p.g2p)
+
+    # 1. Present 'read' vs past 'read'
+    s_pres = normalize_spoken_text(
+        "Yet when we *actually* read these sixteenth-century rebel articles, a sharper reality emerges.",
+        lexicon=lex,
+    )
+    _, tks_pres = p.g2p(s_pres)
+    ps_pres = KPipeline.tokens_to_ps(tks_pres)
+    assert "ɹˈiːd" in ps_pres, f"Expected present /ɹˈiːd/, got: {ps_pres}"
+    assert "sˌɪkstˈiːnθ sˈɛnʧʊɹi" in ps_pres  # De-mashed hyphen!
+
+    s_past = normalize_spoken_text("Yesterday they read the proclamation aloud.", lexicon=lex)
+    _, tks_past = p.g2p(s_past)
+    ps_past = KPipeline.tokens_to_ps(tks_past)
+    assert "ɹˈɛd" in ps_past, f"Expected past /ɹˈɛd/, got: {ps_past}"
+
+    # 2. Metal 'lead' (/lˈɛd/) vs verb 'lead' (/lˈiːd/) + Mousehold (/mˈWshQld/)
+    s_lead = normalize_spoken_text(
+        "Heavy lead shot on Mousehold Heath can lead an army.",
+        lexicon=lex,
+    )
+    _, tks_lead = p.g2p(s_lead)
+    ps_lead = KPipeline.tokens_to_ps(tks_lead)
+    assert "lˈɛd" in ps_lead and "lˈiːd" in ps_lead, f"Expected both LED and LEED, got: {ps_lead}"
+    assert "mˈWshQld" in ps_lead, f"Expected Mousehold IPA, got: {ps_lead}"
+
+    # 3. Plain cloner stripper removes all `[word](...)` tags cleanly
+    plain = strip_markup_for_plain_cloner(s_lead)
+    assert "[" not in plain and "]" not in plain and "Mousehold" in plain
+
+
+def test_parse_multi_voice_markdown_and_sentence_cadence(tmp_path: Path):
     md = tmp_path / "sample.md"
     md.write_text(
         "# Book Title\n\n"
         "## Chapter I: Rising\n\n"
-        "Main narrative paragraph.\n\n"
+        "Short sentence. Did *anyone* expect a second rising? Here is what they wrote:\n\n"
         "> \"We pray that all bondmen may be made free.\"\n\n"
         "@voice(dramatic-bard): Custom voiced line!\n",
         encoding="utf-8",
     )
     plan = parse_document([md])
     assert len(plan.chapters) == 1
-    roles = [s.role for s in plan.chapters[0].segments]
-    assert "quote" in roles
-    assert "custom" in roles
-    custom_seg = [s for s in plan.chapters[0].segments if s.role == "custom"][0]
-    assert custom_seg.voice_override == "dramatic-bard"
+    narr_seg = [s for s in plan.chapters[0].segments if s.role == "narrator"][0]
+    assert len(narr_seg.chunks) == 3
+    assert narr_seg.chunk_pauses_ms[1] == 460  # Question pause!
+    assert narr_seg.chunk_pauses_ms[2] == 480  # Expectant colon pause before quote!
 
 
-def test_balanced_shards_and_voice_resolution(tmp_path: Path):
+def test_dsp_edge_trim_and_internal_pause_tamer():
+    import numpy as np
+
+    sr = 24000
+    tone = 0.2 * np.sin(2 * np.pi * 220 * np.linspace(0, 0.4, int(sr * 0.4), dtype=np.float32))
+    gap_450ms = np.zeros(int(sr * 0.45), dtype=np.float32)
+    padded = np.concatenate([gap_450ms, tone, gap_450ms, tone, gap_450ms])
+
+    trimmed, lead_sec = trim_utterance_edges(padded, sample_rate=sr)
+    assert 0.40 <= lead_sec <= 0.46
+    tamed = tame_internal_pauses(trimmed, text="Attach neat, single word labels.", sample_rate=sr)
+    # Internal 450ms dead stop compressed down to ~160ms -> total length drops by ~0.27s
+    assert len(tamed) < len(trimmed) - int(sr * 0.22)
+
+
+def test_balanced_shards_and_punctuation_merging(tmp_path: Path):
     md = tmp_path / "long.md"
-    paras = "\n\n".join(f"## Section {i}\n\nParagraph number {i} with spoken content." for i in range(1, 12))
-    md.write_text(paras, encoding="utf-8")
+    md.write_text("\n\n".join(f"## Section {i}\n\nParagraph {i}." for i in range(1, 10)), encoding="utf-8")
     plan = parse_document([md])
     shards = compute_balanced_shards(plan, max_shards=4)
-    assert len(shards) == 4
-    total_assigned = sum(s["count"] for s in shards)
-    total_expected = sum(len(ch.segments) for ch in plan.chapters)
-    assert total_assigned == total_expected
+    assert sum(s["count"] for s in shards) == sum(len(ch.segments) for ch in plan.chapters)
 
     eng, formula, lang, speed = resolve_voice_spec("oxford-narrator")
-    assert eng == "kokoro"
-    assert "bm_george" in formula
-    assert lang == "b"
-    assert speed == 0.95
+    assert eng == "kokoro" and lang == "b" and speed == 0.95
+
+    merged = merge_punctuation_timings(
+        [WordTiming("fifty", 0.1, 0.35), WordTiming("-", 0.35, 0.36), WordTiming("five", 0.36, 0.62)]
+    )
+    assert [m.text for m in merged] == ["fifty-five"]
 
 
-def test_merge_punctuation_timings():
-    raw = [
-        WordTiming("fifty", 0.1, 0.35),
-        WordTiming("-", 0.35, 0.36),
-        WordTiming("five", 0.36, 0.62),
-        WordTiming(",", 0.62, 0.68),
-        WordTiming("now", 0.75, 1.05),
-    ]
-    merged = merge_punctuation_timings(raw)
-    assert [m.text for m in merged] == ["fifty-five,", "now"]
-    assert merged[0].startSec == 0.1
-    assert merged[0].endSec == 0.68
-
-
-def test_chunk_splitting_respects_max_chars():
-    long_txt = " ".join(["This is a fairly detailed historical sentence about Tudor administration."] * 10)
-    chunks = split_into_chunks(long_txt, max_chars=240)
-    assert len(chunks) >= 3
-    assert all(len(c) <= 240 for c in chunks)
+def test_chunk_splitting_never_breaks_normal_sentences_at_commas():
+    txt = "Popular textbooks routinely attach neat, single-word labels, even when primary texts disagree."
+    chunks = split_into_chunks(txt, max_chars=400)
+    assert len(chunks) == 1

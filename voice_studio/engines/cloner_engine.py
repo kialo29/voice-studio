@@ -16,7 +16,8 @@ import numpy as np
 import soundfile as sf
 
 from voice_studio.engines.kokoro_engine import SAMPLE_RATE, SynthResult
-from voice_studio.mastering import resample_if_needed
+from voice_studio.linguistics import strip_markup_for_plain_cloner
+from voice_studio.mastering import resample_if_needed, tame_internal_pauses, trim_utterance_edges
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 CLONES_DIR = ROOT_DIR / "voices" / "clones"
@@ -114,9 +115,10 @@ class ClonerEngine:
         clone_target: str,
         use_cache: bool = True,
     ) -> SynthResult:
+        clean_text = strip_markup_for_plain_cloner(text)
         prompt_wav = resolve_clone_prompt_wav(clone_target)
         prompt_stat = f"{prompt_wav.name}:{prompt_wav.stat().st_size}:{int(prompt_wav.stat().st_mtime)}"
-        cache_key = hashlib.sha256(f"clone-nano|{prompt_stat}|{text}".encode("utf-8")).hexdigest()[:24]
+        cache_key = hashlib.sha256(f"clone-nano-v2|{prompt_stat}|{clean_text}".encode("utf-8")).hexdigest()[:24]
         wav_cache = self.cache_dir / f"{cache_key}.wav"
 
         if use_cache and wav_cache.exists():
@@ -131,7 +133,7 @@ class ClonerEngine:
             json.dumps(
                 {
                     "cmd": "synth",
-                    "text": text,
+                    "text": clean_text,
                     "prompt_wav": str(prompt_wav),
                     "out_wav": str(raw_out),
                 }
@@ -147,6 +149,8 @@ class ClonerEngine:
         audio, sr = sf.read(str(raw_out), dtype="float32")
         raw_out.unlink(missing_ok=True)
         audio_24k = resample_if_needed(audio, sr, SAMPLE_RATE)
+        audio_24k, _ = trim_utterance_edges(audio_24k, sample_rate=SAMPLE_RATE)
+        audio_24k = tame_internal_pauses(audio_24k, text=clean_text, sample_rate=SAMPLE_RATE)
         if use_cache:
             sf.write(str(wav_cache), audio_24k, SAMPLE_RATE)
         return SynthResult(audio=audio_24k, sample_rate=SAMPLE_RATE, word_timings=[])

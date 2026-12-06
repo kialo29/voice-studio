@@ -1,5 +1,9 @@
 """
-Kokoro-82M Synthesis Engine + Arbitrary Vector Voice Mixer + Exact Word Timestamps.
+Kokoro-82M Synthesis Engine (v2 Human Prosody Edition):
+  - Patches upstream Misaki G2P dictionary bugs (`read` VBP, `St` Saint)
+  - Enforces warm narrative style-vector floor (`style_idx >= 75`) on short utterances & headings
+  - Trims arbitrary neural edge padding & tames excessive mid-sentence comma stalls
+  - Supports multi-voice vector blending, SHA-256 disk caching, and exact word-level timestamps
 """
 from __future__ import annotations
 
@@ -15,7 +19,11 @@ import soundfile as sf
 import torch
 from kokoro import KPipeline
 
+from voice_studio.linguistics import patch_misaki_lexicon
+from voice_studio.mastering import tame_internal_pauses, trim_utterance_edges
+
 SAMPLE_RATE = 24000
+MIN_NARRATIVE_STYLE_IDX = 75
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 PRESETS_FILE = ROOT_DIR / "presets" / "voices.json"
 
@@ -41,16 +49,6 @@ def load_voice_presets() -> dict:
 
 
 def resolve_voice_spec(voice_spec: str, override_speed: Optional[float] = None) -> Tuple[str, str, str, float]:
-    """
-    Resolves a preset name, raw Kokoro ID, blend formula, or clone spec into:
-    (engine, formula_or_path, lang_code, speed)
-
-    Examples:
-      "oxford-narrator" -> ("kokoro", "bm_george:0.65+bm_fable:0.35", "b", 0.95)
-      "af_heart" -> ("kokoro", "af_heart:1.0", "a", 1.0)
-      "bm_george:0.7+am_adam:0.3" -> ("kokoro", "bm_george:0.7+am_adam:0.3", "b", 1.0)
-      "clone:voices/clones/ben.wav" -> ("clone", "voices/clones/ben.wav", "en", 1.0)
-    """
     spec = voice_spec.strip()
     if spec.startswith("clone:"):
         target = spec[len("clone:") :].strip()
@@ -66,17 +64,14 @@ def resolve_voice_spec(voice_spec: str, override_speed: Optional[float] = None) 
         speed = override_speed if override_speed is not None else float(p.get("speed", 1.0))
         return (engine, formula, lang, speed)
 
-    # Parse raw voice or blend formula e.g. "bm_george:0.65+bm_fable:0.35" or "af_heart"
     parts = [pt.strip() for pt in re.split(r"[+,]", spec) if pt.strip()]
     first_id = parts[0].split(":")[0].strip()
-    # Kokoro voice prefix: 'a' = US English, 'b' = UK English, 'e' = es, 'f' = fr, etc.
     lang = first_id[0] if len(first_id) >= 3 and first_id[1] in ("f", "m") else "a"
     speed = override_speed if override_speed is not None else 1.0
     return ("kokoro", spec, lang, speed)
 
 
 def merge_punctuation_timings(raw_words: List[WordTiming]) -> List[WordTiming]:
-    """Merges standalone punctuation tokens onto adjacent words for clean captions."""
     merged: List[WordTiming] = []
     join_next_hyphen = False
 
@@ -105,7 +100,7 @@ def merge_punctuation_timings(raw_words: List[WordTiming]) -> List[WordTiming]:
 
 
 class KokoroEngine:
-    """In-memory cached Kokoro-82M engine supporting voice blending, disk chunk cache, and word timings."""
+    """In-memory cached Kokoro-82M engine with prosody floor, lexicon fixes, and pause trimming."""
 
     def __init__(self, device: Optional[str] = None, cache_dir: Optional[Path] = None):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -121,12 +116,17 @@ class KokoroEngine:
                 pipe = KPipeline(lang_code=lang_code, repo_id="hexgrad/Kokoro-82M", device=self.device)
                 self._shared_model = pipe.model
             else:
-                pipe = KPipeline(lang_code=lang_code, repo_id="hexgrad/Kokoro-82M", model=self._shared_model, device=self.device)
+                pipe = KPipeline(
+                    lang_code=lang_code,
+                    repo_id="hexgrad/Kokoro-82M",
+                    model=self._shared_model,
+                    device=self.device,
+                )
+            patch_misaki_lexicon(pipe.g2p)
             self._pipelines[lang_code] = pipe
         return self._pipelines[lang_code]
 
     def build_voice_tensor(self, formula: str, lang_code: str = "a") -> torch.FloatTensor:
-        """Computes normalized weighted blend across 1 or more Kokoro voice embeddings."""
         if formula in self._voice_tensors:
             return self._voice_tensors[formula]
 
@@ -148,8 +148,54 @@ class KokoroEngine:
             blended = (v_tensor * norm_w) if blended is None else (blended + v_tensor * norm_w)
 
         assert blended is not None
-        self._voice_tensors[formula] = blended
-        return blended
+        self._voice_tensors[formula] = blended.to(self.device)
+        return self._voice_tensors[formula]
+
+    def _infer_clause(
+        self,
+        pipe: KPipeline,
+        clause_text: str,
+        voice_tensor: torch.FloatTensor,
+        eff_speed: float,
+    ) -> Tuple[List[np.ndarray], List[WordTiming]]:
+        audio_parts: List[np.ndarray] = []
+        raw_timings: List[WordTiming] = []
+        offset_sec = 0.0
+
+        if pipe.lang_code in ("a", "b"):
+            _, tokens = pipe.g2p(clause_text)
+            for _gs, ps, tks in pipe.en_tokenize(tokens):
+                if not ps:
+                    continue
+                if len(ps) > 510:
+                    ps = ps[:510]
+                style_idx = min(len(voice_tensor) - 1, max(len(ps) - 1, MIN_NARRATIVE_STYLE_IDX))
+                output = pipe.model(ps, voice_tensor[style_idx], eff_speed, return_output=True)
+                if output is None or output.audio is None:
+                    continue
+                if output.pred_dur is not None:
+                    KPipeline.join_timestamps(tks, output.pred_dur)
+                seg_np = output.audio.detach().cpu().numpy().astype(np.float32)
+                audio_parts.append(seg_np)
+                for tok in tks:
+                    if tok.text and tok.start_ts is not None and tok.end_ts is not None:
+                        raw_timings.append(
+                            WordTiming(
+                                text=tok.text,
+                                startSec=offset_sec + float(tok.start_ts),
+                                endSec=offset_sec + float(tok.end_ts),
+                            )
+                        )
+                offset_sec += len(seg_np) / SAMPLE_RATE
+        else:
+            for res in pipe(clause_text, voice=voice_tensor, speed=eff_speed, split_pattern=r"\n+"):
+                if res.audio is None:
+                    continue
+                seg_np = res.audio.detach().cpu().numpy().astype(np.float32)
+                audio_parts.append(seg_np)
+                offset_sec += len(seg_np) / SAMPLE_RATE
+
+        return audio_parts, raw_timings
 
     def synthesize(
         self,
@@ -163,7 +209,10 @@ class KokoroEngine:
         if engine != "kokoro":
             raise ValueError(f"KokoroEngine received non-kokoro voice_spec: {voice_spec}")
 
-        cache_key = hashlib.sha256(f"kokoro|{formula}|{lang_code}|{eff_speed:.3f}|{text}".encode("utf-8")).hexdigest()[:24]
+        mode_tag = "timed" if need_timings else "flow"
+        cache_key = hashlib.sha256(
+            f"kokoro-v2|{mode_tag}|{formula}|{lang_code}|{eff_speed:.3f}|{text}".encode("utf-8")
+        ).hexdigest()[:24]
         wav_cache = self.cache_dir / f"{cache_key}.wav"
         ts_cache = self.cache_dir / f"{cache_key}.words.json"
 
@@ -178,37 +227,34 @@ class KokoroEngine:
         pipe = self._get_pipeline(lang_code)
         voice_tensor = self.build_voice_tensor(formula, lang_code=lang_code)
 
-        audio_parts: List[np.ndarray] = []
-        raw_timings: List[WordTiming] = []
-        offset_sec = 0.0
+        audio_parts, raw_timings = self._infer_clause(pipe, text, voice_tensor, eff_speed)
+        full_audio = (
+            np.concatenate(audio_parts)
+            if audio_parts
+            else np.zeros(int(SAMPLE_RATE * 0.08), dtype=np.float32)
+        )
 
-        for res in pipe(text, voice=voice_tensor, speed=eff_speed, split_pattern=r"\n+"):
-            if res.audio is None:
-                continue
-            seg_np = res.audio.detach().cpu().numpy().astype(np.float32)
-            seg_dur = len(seg_np) / SAMPLE_RATE
-            audio_parts.append(seg_np)
+        # Trim arbitrary leading/trailing model padding so stitched pauses are exact
+        trimmed_audio, lead_trimmed_sec = trim_utterance_edges(full_audio, sample_rate=SAMPLE_RATE)
+        max_dur = len(trimmed_audio) / float(SAMPLE_RATE)
 
-            if res.tokens:
-                for tok in res.tokens:
-                    if tok.text and tok.start_ts is not None and tok.end_ts is not None:
-                        raw_timings.append(
-                            WordTiming(
-                                text=tok.text,
-                                startSec=offset_sec + float(tok.start_ts),
-                                endSec=offset_sec + float(tok.end_ts),
-                            )
-                        )
-            offset_sec += seg_dur
+        adjusted_timings: List[WordTiming] = []
+        for w in raw_timings:
+            s_t = max(0.0, w.startSec - lead_trimmed_sec)
+            e_t = min(max_dur, max(s_t + 0.01, w.endSec - lead_trimmed_sec))
+            adjusted_timings.append(WordTiming(text=w.text, startSec=s_t, endSec=e_t))
 
-        full_audio = np.concatenate(audio_parts) if audio_parts else np.zeros(int(SAMPLE_RATE * 0.1), dtype=np.float32)
-        merged_words = merge_punctuation_timings(raw_timings)
+        merged_words = merge_punctuation_timings(adjusted_timings)
+
+        # Smooth out any robotic >160ms mid-sentence comma stalls on flowing speech
+        if not need_timings:
+            trimmed_audio = tame_internal_pauses(trimmed_audio, text=text, sample_rate=SAMPLE_RATE)
 
         if use_cache:
-            sf.write(str(wav_cache), full_audio, SAMPLE_RATE)
+            sf.write(str(wav_cache), trimmed_audio, SAMPLE_RATE)
             ts_cache.write_text(
                 json.dumps([{"text": w.text, "startSec": w.startSec, "endSec": w.endSec} for w in merged_words]),
                 encoding="utf-8",
             )
 
-        return SynthResult(audio=full_audio, sample_rate=SAMPLE_RATE, word_timings=merged_words)
+        return SynthResult(audio=trimmed_audio, sample_rate=SAMPLE_RATE, word_timings=merged_words)

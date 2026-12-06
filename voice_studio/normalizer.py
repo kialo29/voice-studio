@@ -1,7 +1,7 @@
 """
-Smart Manuscript Parser, Spoken-English Normalizer & Multi-Voice Caster.
+Smart Manuscript Parser, Spoken-English Normalizer & Multi-Voice Caster (v2 Human Prosody Edition).
 
-Supports .md, .txt, .epub, and .pdf inputs -> structured Book -> Chapter -> Segment -> Chunk plan.
+Supports .md, .txt, .epub, and .pdf inputs -> structured Book -> Chapter -> Segment -> Sentence Plan.
 """
 from __future__ import annotations
 
@@ -10,6 +10,15 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from voice_studio.linguistics import (
+    convert_italics_to_emphasis,
+    demash_compound_hyphens,
+    disambiguate_heteronyms,
+    expand_decades_years_and_units,
+    plan_sentences_with_cadence,
+    smooth_punctuation_for_natural_flow,
+)
 
 ROMAN_ORDINALS = {
     "I": "the First",
@@ -63,13 +72,14 @@ MONARCH_NAMES = (
 
 @dataclass
 class Segment:
-    """A logical spoken block within a chapter (heading, prose paragraph, blockquote, or custom-voiced line)."""
+    """A logical spoken block within a chapter with sentence-level prosody & breath pauses."""
 
     role: str  # "heading" | "subheading" | "narrator" | "quote" | "custom"
     text: str
     chunks: List[str] = field(default_factory=list)
+    chunk_pauses_ms: List[int] = field(default_factory=list)
     voice_override: Optional[str] = None
-    pause_after_ms: int = 620
+    pause_after_ms: int = 680
 
 
 @dataclass
@@ -117,32 +127,49 @@ def load_lexicon(lexicon_path: Optional[Path] = None) -> Dict[str, str]:
     return {}
 
 
-def _scale_word(suffix: str) -> str:
+def _format_scaled_currency(symbol: str, num_str: str, suffix: str) -> str:
+    unit = {"£": "pounds", "$": "dollars", "€": "euros"}[symbol]
+    val = float(num_str.replace(",", ""))
     s = suffix.lower()
-    if s == "k":
-        return "thousand"
-    if s == "m":
-        return "million"
-    if s == "b":
-        return "billion"
-    return ""
+    if s == "k" and val >= 1000:
+        # e.g. £1,900k -> 1.9 million pounds (human reading instead of "1,900 thousand")
+        millions = val / 1000.0
+        m_str = f"{millions:g}"
+        return f"{m_str} million {unit}"
+    scale = {"k": "thousand", "m": "million", "b": "billion"}[s]
+    clean_num = num_str.replace(",", "") if val < 10000 else num_str
+    return f"{clean_num} {scale} {unit}"
 
 
 def normalize_spoken_text(
     raw: str,
     lexicon: Optional[Dict[str, str]] = None,
     clean_academic: bool = True,
+    apply_heteronyms: bool = True,
+    british: bool = True,
 ) -> str:
-    """Transforms written Markdown / academic / book prose into natural spoken English."""
+    """Transforms written Markdown / academic / book prose into natural human-phrased speech."""
     text = raw
 
-    # 1. Strip HTML tags & Markdown links/formatting while preserving inner text
+    # 0. Preserve any explicit Kokoro `[word](/ipa/)`, `[word](+1)`, `[word](#POS#)` annotations
+    preserved_links: List[str] = []
+
+    def _stash_prosody_link(m: re.Match) -> str:
+        preserved_links.append(m.group(0))
+        return f"__VSPROSODY{len(preserved_links) - 1}__"
+
+    text = re.sub(r"\[[^\]]+\]\((?:[+-]?\d+(?:\.\d+)?|/[^)]*/|#[^)]*#)\)", _stash_prosody_link, text)
+
+    # 1. Strip HTML comments, images, regular Markdown links `[label](url)`, and footnote markers
     text = re.sub(r"<!--.*?-->", " ", text, flags=re.DOTALL)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-    text = re.sub(r"\[\^[^\]]+\]", "", text)  # Footnote refs [^1]
+    text = re.sub(r"\[\^[^\]]+\]", "", text)
 
-    # Unwrap inline code backticks (`119` -> 119), dropping raw script/file refs in clean_academic mode
+    # Strip redundant parenthetical Greek / Hebrew script glosses e.g. `(τὸν ἀδελφὸν τοῦ Κυρίου)`
+    text = re.sub(r"\([^)]*[\u0370-\u03ff\u1f00-\u1fff\u0590-\u05ff][^)]*\)", "", text)
+    text = text.replace("יהוה", "YHWH")
+
     if clean_academic:
         text = re.sub(
             r"\b(?:Script|File)\s+`?[A-Za-z0-9_./-]+\.(?:py|csv|json|sh|mjs|ts)`?",
@@ -150,43 +177,44 @@ def normalize_spoken_text(
             text,
         )
         text = re.sub(r"\([^)]*\.(?:py|csv|json|xlsx)[^)]*\)", "", text)
-        # Strip dense multi-author parenthetical citations e.g. (Hoyle 2001; Bush 1996)
-        text = re.sub(r"\((?:[A-Z][A-Za-z'&\s.-]+\d{4}[a-z]?;\s*)+[A-Z][A-Za-z'&\s.-]+\d{4}[a-z]?\)", "", text)
-        # Strip figure/panel parenthetical callouts e.g. (Figure 4, Panel A)
+        # Strip multi-author academic parentheticals e.g. (Hoyle 2001; Bush 1996) or (Wood 2007)
+        text = re.sub(r"\((?:[A-Z][A-Za-z'&\s.-]+\d{4}[a-z]?(?:;\s*)?)+\)", "", text)
+        # Strip parenthetical figure/panel callouts e.g. (Figure 4, Panel A)
         text = re.sub(r"\((?:see\s+)?Fig(?:ure|\.)\s*\d+[^)]*\)", "", text, flags=re.IGNORECASE)
 
+    # Unwrap inline code backticks (`119` -> 119)
     text = re.sub(r"`([^`]+)`", r"\1", text)
 
-    # Strip bold/italic stars and underscores (keep apostrophes & hyphens intact)
-    text = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", text)
-    text = re.sub(r"(?<!\w)_{1,2}([^_]+)_{1,2}(?!\w)", r"\1", text)
+    # Apply custom IPA / phonetic lexicon FIRST so italicized foreign/archaic terms (*Koine*, *landsknechts*)
+    # keep their exact deterministic IPA rather than generic `+1` stress
+    if lexicon:
+        for word, phonetic in lexicon.items():
+            if word in text:
+                text = re.sub(rf"\b{re.escape(word)}\b", lambda _m, ph=phonetic: ph, text)
+                text = re.sub(r"\[[^\]]+\]\((?:[+-]?\d+(?:\.\d+)?|/[^)]*/|#[^)]*#)\)", _stash_prosody_link, text)
+        # Unwrap any single/triple asterisks directly wrapping a stashed lexicon token
+        text = re.sub(r"\*{1,3}(__VSPROSODY\d+__)\*{1,3}", r"\1", text)
+
+    # Convert italic *emphasis* into native `[word](+1)` stress BEFORE stripping remaining stars!
+    text = convert_italics_to_emphasis(text)
+    text = re.sub(r"\[[^\]]+\]\((?:[+-]?\d+(?:\.\d+)?|/[^)]*/|#[^)]*#)\)", _stash_prosody_link, text)
 
     # 2. LaTeX & scientific notation cleanup
-    text = re.sub(
-        r"\$?p\s*<\s*10\^\{?-(\d+)\}?\$?",
-        r"p less than 10 to the minus \1",
-        text,
-    )
+    text = re.sub(r"\$?p\s*<\s*10\^\{?-(\d+)\}?\$?", r"p less than 10 to the minus \1", text)
     text = re.sub(r"\$?\\chi\^2\s*=\s*([0-9.,]+)\$?", r"chi-squared equals \1", text)
     text = re.sub(r"\$?\\chi\^2\$?", "chi-squared", text)
     text = re.sub(r"\$H'\$|\bH'\b", "Shannon H-prime", text)
     text = re.sub(r"\$([^$]+)\$", r"\1", text)
 
-    # 3. Symbols, currencies, ranges, and statistical units
+    # 3. Currencies, scales, multipliers, and statistical shorthands
     text = re.sub(
         r"([£$€])(\d[\d,]*(?:\.\d+)?)\s*([kKmMbB])\b",
-        lambda m: (
-            f"{m.group(2)} {_scale_word(m.group(3))} "
-            f"{ {'£': 'pounds', '$': 'dollars', '€': 'euros'}[m.group(1)] }"
-        ),
+        lambda m: _format_scaled_currency(m.group(1), m.group(2), m.group(3)),
         text,
     )
     text = re.sub(
         r"([£$€])(\d[\d,]*(?:\.\d+)?)\+",
-        lambda m: (
-            f"{m.group(2)} or more "
-            f"{ {'£': 'pounds', '$': 'dollars', '€': 'euros'}[m.group(1)] }"
-        ),
+        lambda m: f"{m.group(2)} or more { {'£': 'pounds', '$': 'dollars', '€': 'euros'}[m.group(1)] }",
         text,
     )
     text = re.sub(
@@ -195,24 +223,29 @@ def normalize_spoken_text(
         text,
     )
 
-    # Approximate tilde before numbers (~608 -> approximately 608)
     text = re.sub(r"~(\d)", r"approximately \1", text)
-
-    # Multipliers & standard deviations
     text = re.sub(r"(\d+(?:\.\d+)?)\s*×", r"\1 times", text)
-    text = re.sub(r"([+-])(\d+(?:\.\d+)?)σ\b", lambda m: f"{'plus' if m.group(1) == '+' else 'minus'} {m.group(2)} standard deviations", text)
+    text = re.sub(
+        r"([+-])(\d+(?:\.\d+)?)σ\b",
+        lambda m: f"{'plus' if m.group(1) == '+' else 'minus'} {m.group(2)} standard deviations",
+        text,
+    )
     text = re.sub(r"(\d+(?:\.\d+)?)σ\b", r"\1 standard deviations", text)
-    text = re.sub(r"([+-])(\d+(?:\.\d+)?)%", lambda m: f"{'plus' if m.group(1) == '+' else 'minus'} {m.group(2)} percent", text)
+    text = re.sub(
+        r"([+-])(\d+(?:\.\d+)?)%",
+        lambda m: f"{'plus' if m.group(1) == '+' else 'minus'} {m.group(2)} percent",
+        text,
+    )
     text = re.sub(r"(\d+(?:\.\d+)?)%", r"\1 percent", text)
 
-    # Arrows & Greek symbols
     text = text.replace("↔", " and ").replace("→", " to ").replace("ρ", "rho")
     text = re.sub(r"\bn\s*=\s*(\d+)", r"n equals \1", text)
     text = re.sub(r"\bp\s*=\s*(\d+\.\d+)", r"p equals \1", text)
 
-    # Historical eras & abbreviations
+    # 4. Decades, abbreviated year spans, radiocarbon, Saint, Bible refs & metric units
     text = re.sub(r"\bc\.\s*(\d)", r"circa \1", text)
     text = re.sub(r"\bca\.\s*(\d)", r"circa \1", text)
+    text = expand_decades_years_and_units(text)
     text = re.sub(r"\bBCE\b", "B.C.E.", text)
     text = re.sub(r"\bCE\b", "C.E.", text)
     text = re.sub(r"\bpp\.\s*(\d+)\s*[–-]\s*(\d+)", r"pages \1 to \2", text)
@@ -223,18 +256,15 @@ def normalize_spoken_text(
     text = re.sub(r"\bi\.e\.,?\s*", "that is, ", text)
     text = re.sub(r"\bvs\.\s*", "versus ", text)
 
-    # Numeric/date ranges with en-dash (1485–1603 -> 1485 to 1603)
+    # Remaining numeric ranges with en-dash (1485–1603 -> 1485 to 1603)
     text = re.sub(r"(\d+)\s*–\s*(\d+)", r"\1 to \2", text)
-    # Em-dashes to natural spoken pause comma/dash
     text = re.sub(r"\s*—\s*", " — ", text)
 
-    # 4. Monarchs & chapter Roman numerals
+    # 5. Monarchs & heading Roman numerals
     def _replace_monarch(match: re.Match) -> str:
         name, roman, possessive = match.group(1), match.group(2), match.group(3) or ""
         spoken = ROMAN_ORDINALS.get(roman)
-        if not spoken:
-            return match.group(0)
-        return f"{name} {spoken}{possessive}"
+        return f"{name} {spoken}{possessive}" if spoken else match.group(0)
 
     text = re.sub(
         rf"\b({MONARCH_NAMES})\s+(X?V?I{{1,3}}|I?[VX]|X{{1,2}}I{{0,3}})('s|’s)?\b",
@@ -253,73 +283,59 @@ def normalize_spoken_text(
         text,
     )
 
-    # 5. Custom lexicon replacements
+    # 6. Custom IPA / phonetic lexicon replacements (stash links so hyphens/regexes don't touch IPA)
     if lexicon:
         for word, phonetic in lexicon.items():
             if word in text:
-                text = re.sub(rf"\b{re.escape(word)}\b", phonetic, text)
+                text = re.sub(rf"\b{re.escape(word)}\b", lambda _m, ph=phonetic: ph, text)
+                text = re.sub(r"\[[^\]]+\]\((?:[+-]?\d+(?:\.\d+)?|/[^)]*/|#[^)]*#)\)", _stash_prosody_link, text)
 
-    # Collapse whitespace
+    # Restore stashed prosody links
+    for idx, orig in enumerate(preserved_links):
+        text = text.replace(f"__VSPROSODY{idx}__", orig)
+
+    # 7. De-mash compound hyphens (`sixteenth-century` -> `sixteenth century`) so words don't slur
+    text = demash_compound_hyphens(text)
+
+    # 8. Optional direct single-pass heteronym + opener smoothing (for `speak` / `yt-sync` callers)
+    if apply_heteronyms:
+        text = smooth_punctuation_for_natural_flow(text)
+        text = disambiguate_heteronyms(text, british=british)
+
     text = re.sub(r"\s+", " ", text).strip()
     return text
 
 
-def split_into_chunks(text: str, max_chars: int = 360) -> List[str]:
-    """
-    Splits normalized text at natural sentence boundaries (<max_chars)
-    for rock-solid Kokoro & Cloner prosody without long-utterance rush.
-    """
-    text = text.strip()
-    if not text:
-        return []
-    if len(text) <= max_chars:
-        return [text]
+def split_into_chunks(text: str, max_chars: int = 400) -> List[str]:
+    """Backwards-compatible sentence chunker that preserves intact sentences (never splits at commas)."""
+    phrased = plan_sentences_with_cadence(text, para_pause_ms=680, max_sentence_chars=max_chars)
+    return [p.text for p in phrased]
 
-    # Split on sentence-ending punctuation followed by whitespace
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    chunks: List[str] = []
-    current = ""
 
-    for sent in sentences:
-        sent = sent.strip()
-        if not sent:
-            continue
-        if len(sent) > max_chars:
-            # Flush current first
-            if current:
-                chunks.append(current)
-                current = ""
-            # Split extra-long academic sentences at semicolons, em-dashes, or commas
-            clauses = re.split(r"(?<=[;:])\s+|\s+—\s+", sent)
-            sub_cur = ""
-            for cl in clauses:
-                if len(cl) > max_chars:
-                    parts = re.split(r"(?<=,)\s+", cl)
-                    for pt in parts:
-                        if sub_cur and len(sub_cur) + 1 + len(pt) <= max_chars:
-                            sub_cur = f"{sub_cur} {pt}"
-                        else:
-                            if sub_cur:
-                                chunks.append(sub_cur)
-                            sub_cur = pt
-                elif sub_cur and len(sub_cur) + 1 + len(cl) <= max_chars:
-                    sub_cur = f"{sub_cur} {cl}"
-                else:
-                    if sub_cur:
-                        chunks.append(sub_cur)
-                    sub_cur = cl
-            if sub_cur:
-                chunks.append(sub_cur)
-        elif current and len(current) + 1 + len(sent) <= max_chars:
-            current = f"{current} {sent}"
-        else:
-            if current:
-                chunks.append(current)
-            current = sent
+def _make_segment(
+    role: str,
+    norm_text: str,
+    para_pause_ms: int,
+    max_chunk_chars: int = 420,
+    voice_override: Optional[str] = None,
+) -> Segment:
+    # Ensure headings end with terminal punctuation so Kokoro gives natural falling finality instead of rising list pitch!
+    if role in ("heading", "subheading") and norm_text and norm_text[-1] not in ".!?":
+        norm_text = norm_text + "."
 
-    if current:
-        chunks.append(current)
-    return chunks
+    phrased = plan_sentences_with_cadence(
+        norm_text,
+        para_pause_ms=para_pause_ms,
+        max_sentence_chars=max_chunk_chars,
+    )
+    return Segment(
+        role=role,
+        text=norm_text,
+        chunks=[p.text for p in phrased],
+        chunk_pauses_ms=[p.pause_after_ms for p in phrased],
+        voice_override=voice_override,
+        pause_after_ms=phrased[-1].pause_after_ms if phrased else para_pause_ms,
+    )
 
 
 def _parse_markdown_or_txt(
@@ -327,11 +343,9 @@ def _parse_markdown_or_txt(
     default_title: str,
     lexicon: Dict[str, str],
     clean_academic: bool = True,
-    max_chunk_chars: int = 360,
+    max_chunk_chars: int = 420,
 ) -> Tuple[str, List[Chapter]]:
-    # Strip YAML frontmatter
     content = re.sub(r"\A---\s*\n.*?\n---\s*\n", "", raw_content, flags=re.DOTALL)
-    # Strip fenced code blocks
     content = re.sub(r"```.*?```", "", content, flags=re.DOTALL)
 
     lines = content.splitlines()
@@ -351,14 +365,15 @@ def _parse_markdown_or_txt(
         if not joined:
             return
 
-        # Skip provenance/callout metadata blockquotes in academic manuscripts
         if para_role == "quote" and clean_academic:
             if re.match(r"^\*{0,2}(?:Epistemic Provenance|\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])", joined):
                 para_role = "narrator"
                 para_voice = None
                 return
 
-        norm = normalize_spoken_text(joined, lexicon=lexicon, clean_academic=clean_academic)
+        norm = normalize_spoken_text(
+            joined, lexicon=lexicon, clean_academic=clean_academic, apply_heteronyms=False
+        )
         if not norm or re.fullmatch(r"[\W_]+", norm):
             para_role = "narrator"
             para_voice = None
@@ -368,19 +383,19 @@ def _parse_markdown_or_txt(
             current_chapter = Chapter(index=1, title=book_title)
             chapters.append(current_chapter)
 
-        pause_ms = 850 if para_role in ("quote", "custom") else 620
-        seg = Segment(
-            role=para_role,
-            text=norm,
-            chunks=split_into_chunks(norm, max_chars=max_chunk_chars),
-            voice_override=para_voice,
-            pause_after_ms=pause_ms,
+        pause_ms = 740 if para_role in ("quote", "custom") else 680
+        current_chapter.segments.append(
+            _make_segment(
+                role=para_role,
+                norm_text=norm,
+                para_pause_ms=pause_ms,
+                max_chunk_chars=max_chunk_chars,
+                voice_override=para_voice,
+            )
         )
-        current_chapter.segments.append(seg)
         para_role = "narrator"
         para_voice = None
 
-    # Decide whether chapters split on # (H1) or ## (H2)
     h1_count = sum(1 for ln in lines if re.match(r"^#\s+\S", ln))
     h2_count = sum(1 for ln in lines if re.match(r"^##\s+\S", ln))
     split_on_h2 = h1_count <= 1 and h2_count >= 2
@@ -388,12 +403,10 @@ def _parse_markdown_or_txt(
     for raw_line in lines:
         line = raw_line.strip()
 
-        # Blank line or horizontal rule
         if not line or re.match(r"^(?:---|\*\*\*|___)\s*$", line):
             flush_paragraph()
             continue
 
-        # Skip Markdown table lines (| col | col |) and standalone image lines
         if line.startswith("|") and line.endswith("|"):
             flush_paragraph()
             continue
@@ -401,76 +414,47 @@ def _parse_markdown_or_txt(
             flush_paragraph()
             continue
 
-        # Heading detection
         h_match = re.match(r"^(#{1,4})\s+(.+)$", line)
         if h_match:
             flush_paragraph()
             hashes, raw_heading = h_match.group(1), h_match.group(2).strip()
             level = len(hashes)
-            clean_heading = normalize_spoken_text(raw_heading, lexicon=lexicon, clean_academic=clean_academic)
+            clean_heading = normalize_spoken_text(
+                raw_heading, lexicon=lexicon, clean_academic=clean_academic, apply_heteronyms=False
+            )
+            title_display = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", clean_heading).rstrip(".")
             if level == 1:
-                book_title = clean_heading or book_title
-                if not split_on_h2:
-                    current_chapter = Chapter(index=len(chapters) + 1, title=clean_heading)
-                    chapters.append(current_chapter)
-                    current_chapter.segments.append(
-                        Segment(
-                            role="heading",
-                            text=clean_heading,
-                            chunks=split_into_chunks(clean_heading, max_chars=max_chunk_chars),
-                            pause_after_ms=1600,
-                        )
-                    )
-                else:
-                    # Keep H1 as Prologue / Title announcement in Chapter 1 if prose precedes H2
-                    current_chapter = Chapter(index=1, title=clean_heading)
-                    chapters.append(current_chapter)
-                    current_chapter.segments.append(
-                        Segment(
-                            role="heading",
-                            text=clean_heading,
-                            chunks=split_into_chunks(clean_heading, max_chars=max_chunk_chars),
-                            pause_after_ms=1600,
-                        )
-                    )
+                book_title = title_display or book_title
+                current_chapter = Chapter(index=len(chapters) + 1, title=title_display)
+                chapters.append(current_chapter)
+                current_chapter.segments.append(
+                    _make_segment("heading", clean_heading, para_pause_ms=1100, max_chunk_chars=max_chunk_chars)
+                )
             elif level == 2 and split_on_h2:
-                # If Chapter 1 only had the H1 title and zero prose, merge or start fresh cleanly
                 if current_chapter and len(current_chapter.segments) == 1 and current_chapter.segments[0].role == "heading":
                     current_chapter.segments.append(
-                        Segment(
-                            role="subheading",
-                            text=clean_heading,
-                            chunks=split_into_chunks(clean_heading, max_chars=max_chunk_chars),
-                            pause_after_ms=1200,
-                        )
+                        _make_segment("subheading", clean_heading, para_pause_ms=900, max_chunk_chars=max_chunk_chars)
                     )
                 else:
-                    current_chapter = Chapter(index=len(chapters) + 1, title=clean_heading)
+                    current_chapter = Chapter(index=len(chapters) + 1, title=title_display)
                     chapters.append(current_chapter)
                     current_chapter.segments.append(
-                        Segment(
-                            role="heading",
-                            text=clean_heading,
-                            chunks=split_into_chunks(clean_heading, max_chars=max_chunk_chars),
-                            pause_after_ms=1500,
-                        )
+                        _make_segment("heading", clean_heading, para_pause_ms=1050, max_chunk_chars=max_chunk_chars)
                     )
             else:
                 if current_chapter is None:
                     current_chapter = Chapter(index=1, title=book_title)
                     chapters.append(current_chapter)
                 current_chapter.segments.append(
-                    Segment(
-                        role="subheading",
-                        text=clean_heading,
-                        chunks=split_into_chunks(clean_heading, max_chars=max_chunk_chars),
-                        pause_after_ms=1100,
-                    )
+                    _make_segment("subheading", clean_heading, para_pause_ms=850, max_chunk_chars=max_chunk_chars)
                 )
             continue
 
-        # Explicit speaker / voice tag: @voice(name): text OR [voice: name] text [/voice]
-        v_match = re.match(r"^(?:@voice\(([^)]+)\):|\[voice:\s*([^\]]+)\])\s*(.+?)(?:\[/voice\])?$", line, flags=re.IGNORECASE)
+        v_match = re.match(
+            r"^(?:@voice\(([^)]+)\):|\[voice:\s*([^\]]+)\])\s*(.+?)(?:\[/voice\])?$",
+            line,
+            flags=re.IGNORECASE,
+        )
         if v_match:
             flush_paragraph()
             v_spec = (v_match.group(1) or v_match.group(2)).strip()
@@ -481,7 +465,6 @@ def _parse_markdown_or_txt(
             flush_paragraph()
             continue
 
-        # Blockquote detection (> ...)
         if line.startswith(">"):
             q_content = re.sub(r"^>+\s*", "", line).strip()
             if not q_content:
@@ -493,7 +476,6 @@ def _parse_markdown_or_txt(
             para_buffer.append(q_content)
             continue
 
-        # Bullet or numbered list item -> flush previous item so each list point breathes naturally
         list_match = re.match(r"^(?:[-*•]|\d+\.)\s+(.+)$", line)
         if list_match:
             flush_paragraph()
@@ -502,14 +484,12 @@ def _parse_markdown_or_txt(
             flush_paragraph()
             continue
 
-        # Normal paragraph continuation
         if para_role != "narrator":
             flush_paragraph()
             para_role = "narrator"
         para_buffer.append(line)
 
     flush_paragraph()
-    # Filter out any empty chapters
     chapters = [ch for ch in chapters if ch.segments]
     for idx, ch in enumerate(chapters, start=1):
         ch.index = idx
@@ -519,7 +499,7 @@ def _parse_markdown_or_txt(
 def _parse_epub(
     epub_path: Path,
     lexicon: Dict[str, str],
-    max_chunk_chars: int = 360,
+    max_chunk_chars: int = 420,
 ) -> Tuple[str, str, List[Chapter]]:
     import ebooklib
     from bs4 import BeautifulSoup
@@ -537,21 +517,20 @@ def _parse_epub(
         for tag in soup(["script", "style", "nav", "sup"]):
             tag.decompose()
 
+        # Preserve <em> / <i> emphasis in EPUB HTML by wrapping in *...* before extracting text!
+        for em in soup.find_all(["em", "i"]):
+            txt_em = em.get_text(" ", strip=True)
+            if txt_em and len(txt_em.split()) <= 3:
+                em.replace_with(f" *{txt_em}* ")
+
         heading_tag = soup.find(["h1", "h2", "h3", "title"])
         ch_title = heading_tag.get_text(" ", strip=True) if heading_tag else ""
         segments: List[Segment] = []
 
         if ch_title:
-            norm_h = normalize_spoken_text(ch_title, lexicon=lexicon, clean_academic=False)
+            norm_h = normalize_spoken_text(ch_title, lexicon=lexicon, clean_academic=False, apply_heteronyms=False)
             if norm_h:
-                segments.append(
-                    Segment(
-                        role="heading",
-                        text=norm_h,
-                        chunks=split_into_chunks(norm_h, max_chars=max_chunk_chars),
-                        pause_after_ms=1500,
-                    )
-                )
+                segments.append(_make_segment("heading", norm_h, para_pause_ms=1050, max_chunk_chars=max_chunk_chars))
 
         blocks = soup.find_all(["p", "blockquote", "li"])
         if not blocks:
@@ -562,29 +541,29 @@ def _parse_epub(
         else:
             for blk in blocks:
                 if blk.name == "p" and blk.find_parent("blockquote"):
-                    continue  # Avoid duplicating <p> inside <blockquote>
+                    continue
                 txt = blk.get_text(" ", strip=True)
                 if not txt or len(txt) < 2:
                     continue
-                norm = normalize_spoken_text(txt, lexicon=lexicon, clean_academic=False)
+                norm = normalize_spoken_text(txt, lexicon=lexicon, clean_academic=False, apply_heteronyms=False)
                 if not norm:
                     continue
                 role = "quote" if blk.name == "blockquote" else "narrator"
                 segments.append(
-                    Segment(
+                    _make_segment(
                         role=role,
-                        text=norm,
-                        chunks=split_into_chunks(norm, max_chars=max_chunk_chars),
-                        pause_after_ms=850 if role == "quote" else 620,
+                        norm_text=norm,
+                        para_pause_ms=740 if role == "quote" else 680,
+                        max_chunk_chars=max_chunk_chars,
                     )
                 )
 
         word_total = sum(len(s.text.split()) for s in segments)
-        if word_total >= 25:  # Skip tiny copyright/cover/TOC stub docs
+        if word_total >= 25:
             chapters.append(
                 Chapter(
                     index=len(chapters) + 1,
-                    title=ch_title or f"Chapter {len(chapters) + 1}",
+                    title=re.sub(r"\*+", "", ch_title).strip() or f"Chapter {len(chapters) + 1}",
                     segments=segments,
                 )
             )
@@ -596,7 +575,7 @@ def _parse_pdf(
     pdf_path: Path,
     lexicon: Dict[str, str],
     clean_academic: bool = True,
-    max_chunk_chars: int = 360,
+    max_chunk_chars: int = 420,
 ) -> Tuple[str, str, List[Chapter]]:
     from pypdf import PdfReader
 
@@ -608,10 +587,8 @@ def _parse_pdf(
     pages_text: List[str] = []
     for page in reader.pages:
         txt = page.extract_text() or ""
-        # Strip standalone page numbers at top or bottom
         txt = re.sub(r"^\s*\d+\s*\n", "", txt)
         txt = re.sub(r"\n\s*\d+\s*$", "", txt)
-        # Rejoin hyphenated line breaks
         txt = re.sub(r"([a-z])-\n([a-z])", r"\1\2", txt)
         pages_text.append(txt)
 
@@ -632,13 +609,8 @@ def parse_document(
     author: str = "",
     lexicon_path: Optional[Path] = None,
     clean_academic: bool = True,
-    max_chunk_chars: int = 360,
+    max_chunk_chars: int = 420,
 ) -> BookPlan:
-    """
-    Ingests one or more .md, .txt, .epub, or .pdf files into a unified BookPlan.
-    Passing multiple Markdown files (e.g. ch01.md, ch02.md, ch03.md) automatically
-    assembles a multi-chapter book!
-    """
     lexicon = load_lexicon(lexicon_path)
     all_chapters: List[Chapter] = []
     inferred_title = title
@@ -669,7 +641,6 @@ def parse_document(
                 max_chunk_chars=max_chunk_chars,
             )
             if len(source_paths) > 1:
-                # Merge each file as a top-level chapter if multi-file book manuscript
                 merged_segs: List[Segment] = []
                 for c in chs:
                     merged_segs.extend(c.segments)
@@ -682,7 +653,9 @@ def parse_document(
     for idx, ch in enumerate(all_chapters, start=1):
         ch.index = idx
 
-    final_title = inferred_title or (source_paths[0].stem.replace("_", " ").title() if source_paths else "Untitled Audiobook")
+    final_title = inferred_title or (
+        source_paths[0].stem.replace("_", " ").title() if source_paths else "Untitled Audiobook"
+    )
     return BookPlan(
         title=final_title,
         author=inferred_author or "Voice Studio",
