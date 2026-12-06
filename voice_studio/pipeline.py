@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
 from voice_studio.engines.cloner_engine import ClonerEngine
+from voice_studio.engines.f5_engine import F5Engine
 from voice_studio.engines.kokoro_engine import SAMPLE_RATE, KokoroEngine, SynthResult, resolve_voice_spec
 from voice_studio.mastering import (
     ChapterAudioMeta,
@@ -27,11 +28,12 @@ console = Console()
 
 
 class VoiceRouter:
-    """Routes any segment cleanly across Kokoro-82M (including blends) and CPU Zero-Shot Cloner."""
+    """Routes any segment cleanly across Kokoro-82M (including blends), Chatterbox, and F5-TTS Flow-Matching."""
 
     def __init__(self, device: Optional[str] = None, cache_dir: Optional[Path] = None):
         self._kokoro: Optional[KokoroEngine] = None
         self._cloner: Optional[ClonerEngine] = None
+        self._f5: Optional[F5Engine] = None
         self.device = device
         self.cache_dir = cache_dir
 
@@ -47,6 +49,12 @@ class VoiceRouter:
             self._cloner = ClonerEngine(cache_dir=self.cache_dir)
         return self._cloner
 
+    @property
+    def f5(self) -> F5Engine:
+        if self._f5 is None:
+            self._f5 = F5Engine(cache_dir=self.cache_dir)
+        return self._f5
+
     def synthesize_chunk(
         self,
         text: str,
@@ -56,6 +64,8 @@ class VoiceRouter:
         need_timings: bool = False,
     ) -> SynthResult:
         engine_type, target, _, _ = resolve_voice_spec(voice_spec, override_speed=speed)
+        if engine_type == "f5":
+            return self.f5.synthesize(text=text, clone_target=target, speed=speed, use_cache=use_cache)
         if engine_type == "clone_hd":
             return self.cloner.synthesize(text=text, clone_target=target, use_cache=use_cache, mode="hd")
         if engine_type == "clone":
@@ -71,6 +81,8 @@ class VoiceRouter:
     def close(self) -> None:
         if self._cloner is not None:
             self._cloner.close()
+        if self._f5 is not None:
+            self._f5.close()
 
 
 def select_segment_voice(

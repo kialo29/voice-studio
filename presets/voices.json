@@ -83,6 +83,41 @@
       "lang": "b",
       "speed": 0.98,
       "description": "Studio-trained .pt voicepack fitted to buffett-documentary (1 studio clips, 144.1 Hz F0, +26.5% closer than bm_lewis)"
+    },
+    "buffett-deep-v2": {
+      "engine": "kokoro",
+      "formula": "voices/trained/buffett-deep-v2.pt",
+      "lang": "b",
+      "speed": 0.98,
+      "description": "Studio-trained .pt voicepack fitted to Buffett Documentary Host (8-Segment Deep Fit) (8 studio clips, 148.2 Hz F0, +46.2% closer than am_santa)"
+    },
+    "ancient-chronicler": {
+      "engine": "kokoro",
+      "formula": "voices/trained/ancient-chronicler.pt",
+      "lang": "b",
+      "speed": 0.89,
+      "description": "Decoupled .pt studio voicepack for ancient royal inscriptions, Bronze Age letters & Biblical texts"
+    },
+    "tudor-court-herald": {
+      "engine": "kokoro",
+      "formula": "voices/trained/tudor-court-herald.pt",
+      "lang": "b",
+      "speed": 0.91,
+      "description": "Decoupled .pt studio voicepack for Tudor royal proclamations, chronicles, and rebel petitions"
+    },
+    "velvet-nocturne": {
+      "engine": "kokoro",
+      "formula": "voices/trained/velvet-nocturne.pt",
+      "lang": "b",
+      "speed": 0.9,
+      "description": "Warm, intimate late-night literary & fiction storyteller (.pt decoupled timbre + studio prosody)"
+    },
+    "transatlantic-anchor": {
+      "engine": "kokoro",
+      "formula": "voices/trained/transatlantic-anchor.pt",
+      "lang": "a",
+      "speed": 0.96,
+      "description": "Crisp, authoritative mid-Atlantic documentary & economics essayist (.pt studio pack)"
     }
   },
   "featured_base_voices": [

@@ -1,0 +1,20 @@
+{
+  "voice_name": "ancient-chronicler",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/ancient-chronicler.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "b",
+  "calibrated_speed": 0.89,
+  "timbre_donors": {
+    "bm_lewis": 0.5,
+    "am_onyx": 0.3,
+    "bm_fable": 0.2
+  },
+  "prosody_donors": {
+    "hifi-british-phil": 0.65,
+    "bm_lewis": 0.35
+  }
+}

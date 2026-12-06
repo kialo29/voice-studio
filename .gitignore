@@ -1,5 +1,6 @@
 .venv/
 .venv-cloner/
+.venv-f5/
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -18,3 +19,4 @@ jobs/*.json
 *.m4b
 *.m4a
 .DS_Store
+voices/clones/*.txt

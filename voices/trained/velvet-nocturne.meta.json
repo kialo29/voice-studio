@@ -1,0 +1,20 @@
+{
+  "voice_name": "velvet-nocturne",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/velvet-nocturne.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "b",
+  "calibrated_speed": 0.9,
+  "timbre_donors": {
+    "af_nicole": 0.55,
+    "bf_isabella": 0.3,
+    "hifi-storyteller-cori": 0.15
+  },
+  "prosody_donors": {
+    "hifi-storyteller-cori": 0.6,
+    "af_heart": 0.4
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "voice_name": "tudor-court-herald",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/tudor-court-herald.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "b",
+  "calibrated_speed": 0.91,
+  "timbre_donors": {
+    "bm_fable": 0.55,
+    "bm_george": 0.3,
+    "am_fenrir": 0.15
+  },
+  "prosody_donors": {
+    "bm_fable": 0.55,
+    "hifi-british-phil": 0.45
+  }
+}

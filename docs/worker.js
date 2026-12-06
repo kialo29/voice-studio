@@ -1,14 +1,15 @@
 /**
- * Voice Studio — Background Neural Synthesis Web Worker (`docs/worker.js`)
+ * Voice Studio v2 — Background Neural Synthesis Web Worker (`docs/worker.js`)
  *
  * Runs `Kokoro-82M` (`onnx-community/Kokoro-82M-v1.0-ONNX`) directly in the user's browser
  * using WebGPU (`fp32` GPU acceleration) with seamless fallback to multi-core WASM (`q8`).
  *
- * Includes:
- *   - Support for our Studio-Trained `.bin` voicepacks (`hifi-british-phil`, `hifi-american-john`,
- *     `hifi-storyteller-cori`, `buffett-documentary`) + dynamic multi-voice vector blending
- *   - Warm narrative style floor (`styleIdx >= 75`) so short phrases & headings never clip
- *   - Edge padding trim + calibrated human audiobook breath pauses over -66 dBFS warm room tone
+ * v2 Upgrades:
+ *   - 9 Studio-Trained `.bin` voicepacks (`hifi-british-phil`, `buffett-deep-v2`,
+ *     `buffett-documentary`, `hifi-american-john`, `hifi-storyteller-cori`,
+ *     `ancient-chronicler`, `tudor-court-herald`, `velvet-nocturne`, `transatlantic-anchor`)
+ *   - Live `currentText` sentence read-along progress events for multi-chapter queue rendering
+ *   - Warm narrative style floor (`styleIdx >= 75`) + -66 dBFS analog room tone breath pauses
  */
 
 import { KokoroTTS } from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
@@ -21,9 +22,14 @@ const MIN_NARRATIVE_STYLE_IDX = 75;
 
 const LOCAL_TRAINED_BINS = {
   "hifi-british-phil": { file: "./voices/hifi-british-phil.bin", lang: "b" },
+  "buffett-deep-v2": { file: "./voices/buffett-deep-v2.bin", lang: "b" },
+  "buffett-documentary": { file: "./voices/buffett-documentary.bin", lang: "b" },
   "hifi-american-john": { file: "./voices/hifi-american-john.bin", lang: "a" },
   "hifi-storyteller-cori": { file: "./voices/hifi-storyteller-cori.bin", lang: "b" },
-  "buffett-documentary": { file: "./voices/buffett-documentary.bin", lang: "b" },
+  "ancient-chronicler": { file: "./voices/ancient-chronicler.bin", lang: "b" },
+  "tudor-court-herald": { file: "./voices/tudor-court-herald.bin", lang: "b" },
+  "velvet-nocturne": { file: "./voices/velvet-nocturne.bin", lang: "b" },
+  "transatlantic-anchor": { file: "./voices/transatlantic-anchor.bin", lang: "a" },
 };
 
 const BUILTIN_PRESETS = {
@@ -48,7 +54,7 @@ const customPresets = new Map();    // id -> { formula, lang }
 async function fetchCachedArrayBuffer(url) {
   let cache = null;
   try {
-    cache = await caches.open("voice-studio-voices-v1");
+    cache = await caches.open("voice-studio-voices-v2");
     const hit = await cache.match(url);
     if (hit) return await hit.arrayBuffer();
   } catch (_e) {
@@ -166,7 +172,6 @@ function trimEdges(pcm, sr = SAMPLE_RATE) {
     }
   }
   const sliced = pcm.slice(start, end);
-  // Gentle 8ms fade-in/out to prevent clicks
   const fade = Math.min(Math.floor(sr * 0.008), Math.floor(sliced.length / 4));
   for (let i = 0; i < fade; i++) {
     const g = i / fade;
@@ -179,7 +184,6 @@ function trimEdges(pcm, sr = SAMPLE_RATE) {
 function roomToneSamples(ms, sr = SAMPLE_RATE) {
   const n = Math.max(0, Math.floor((sr * ms) / 1000));
   const out = new Float32Array(n);
-  // Subtle -66 dBFS warm analog studio room floor (never dead digital zero)
   const amp = 0.00045;
   let prev = 0;
   for (let i = 0; i < n; i++) {
@@ -200,7 +204,6 @@ function normalizeLoudness(pcm) {
     if (a > peak) peak = a;
   }
   const rms = Math.sqrt(sumSq / pcm.length) || 1e-6;
-  // Target ~ -18.5 dBFS RMS (~0.118) with soft limiter ceiling at 0.92
   const targetGain = Math.min(0.118 / rms, 0.92 / Math.max(peak, 1e-6));
   const out = new Float32Array(pcm.length);
   for (let i = 0; i < pcm.length; i++) {
@@ -259,7 +262,6 @@ async function ensureEngine() {
       activeBackend = "Browser Neural Engine (WASM)";
     }
 
-    // Patch instance to support our Studio-Trained .bin voicepacks, dynamic blends & warm style floor
     tts._validate_voice = (voiceSpec) => resolveFormulaAndLang(voiceSpec).lang;
     tts.generate_from_ids = async function (input_ids, { voice = "hifi-british-phil", speed = 1 } = {}) {
       const TensorClass = input_ids.constructor;
@@ -275,7 +277,7 @@ async function ensureEngine() {
         speed: new TensorClass("float32", [speed], [1]),
       };
       const { waveform } = await this.model(inputs);
-      return waveform.data; // Float32Array @ 24000 Hz
+      return waveform.data;
     };
 
     ttsInstance = tts;
@@ -329,7 +331,7 @@ self.onmessage = async (event) => {
     cancelRequested = false;
     try {
       const tts = await ensureEngine();
-      const chunks = msg.chunks || []; // [{ text, voice, speed, pauseMs }]
+      const chunks = msg.chunks || [];
       const pieces = [roomToneSamples(350)];
       const total = Math.max(1, chunks.length);
 
@@ -342,10 +344,13 @@ self.onmessage = async (event) => {
         self.postMessage({
           type: "job_progress",
           jobId: msg.jobId,
+          chapterIndex: msg.chapterIndex ?? 0,
           index: i + 1,
           total,
           pct: Math.round(((i + 0.2) / total) * 92),
-          stepText: `Synthesizing sentence ${i + 1} of ${total}...`,
+          stepText: `Sentence ${i + 1} of ${total}`,
+          currentText: item.text,
+          currentRole: item.role || "narrator",
         });
 
         const rawWave = await tts.generate(item.text, {
@@ -363,8 +368,10 @@ self.onmessage = async (event) => {
       self.postMessage({
         type: "job_progress",
         jobId: msg.jobId,
-        pct: 95,
-        stepText: "Mastering studio loudness (-18 LUFS) & encoding audio...",
+        chapterIndex: msg.chapterIndex ?? 0,
+        pct: 96,
+        stepText: "Mastering studio loudness (-18 LUFS)...",
+        currentText: "",
       });
 
       const totalSamples = pieces.reduce((acc, a) => acc + a.length, 0);
@@ -380,6 +387,7 @@ self.onmessage = async (event) => {
         {
           type: "job_done",
           jobId: msg.jobId,
+          chapterIndex: msg.chapterIndex ?? 0,
           pcm: mastered,
           sampleRate: SAMPLE_RATE,
           durationSec: mastered.length / SAMPLE_RATE,
@@ -390,6 +398,7 @@ self.onmessage = async (event) => {
       self.postMessage({
         type: "job_error",
         jobId: msg.jobId,
+        chapterIndex: msg.chapterIndex ?? 0,
         error: err.message || String(err),
       });
     }

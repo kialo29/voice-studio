@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Voice Studio — Free AI Audiobook &amp; Voice Maker</title>
-  <meta name="description" content="Paste large text or upload EPUB, PDF, TXT, or Markdown files, choose or mix natural studio voices, and download mastered MP3 audiobooks right in your browser." />
+  <title>Voice Studio — AI Audiobook &amp; Studio Voice Maker</title>
+  <meta name="description" content="Paste text or upload EPUB, PDF, TXT, or Markdown books, choose or mix studio-trained voices, listen to Chapter 1 immediately while chapters render, and download MP3 or ZIP audiobooks." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
+  <link rel="alternate" type="application/rss+xml" title="Voice Studio Research Audiobooks Podcast" href="./podcast.xml" />
   <link rel="stylesheet" href="./index.css" />
   <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.all.js"></script>
 </head>
@@ -19,30 +20,43 @@
           <h1 class="brand-title">Voice Studio</h1>
           <span id="engine-badge" class="engine-status">Preparing Neural Engine...</span>
         </div>
-        <p class="brand-subtitle">Paste large chunks of text or upload a book file, pick a voice, and download mastered MP3 audio.</p>
+        <p class="brand-subtitle">Upload a book or paste large text, cast narrator &amp; dialogue voices, and start listening as Chapter 1 finishes.</p>
       </div>
       <nav class="tab-bar" role="tablist" aria-label="Studio sections">
         <button id="nav-tab-create" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="create">Create Audio</button>
         <button id="nav-tab-voices" class="tab-btn" role="tab" aria-selected="false" data-tab="voices">Make a Voice</button>
-        <button id="nav-tab-words" class="tab-btn" role="tab" aria-selected="false" data-tab="words">Word Pronunciations</button>
+        <button id="nav-tab-words" class="tab-btn" role="tab" aria-selected="false" data-tab="words">Pronunciations</button>
+        <button id="nav-tab-library" class="tab-btn" role="tab" aria-selected="false" data-tab="library">Audiobook Library</button>
       </nav>
     </header>
 
     <!-- ===================================================================
-         TAB 1: CREATE AUDIO & BOOKS
+         TAB 1: CREATE AUDIO & MULTI-CHAPTER BOOKS
          =================================================================== -->
     <main id="panel-create" class="tab-panel is-active" role="tabpanel">
+      <!-- Crash/Sleep-Safe IndexedDB Project Restore Bar -->
+      <div id="saved-project-banner" class="restore-banner hidden" role="status">
+        <div class="restore-copy">
+          <strong id="saved-project-title">Saved Audiobook Restored</strong>
+          <span id="saved-project-detail">Your chapters were preserved in this browser.</span>
+        </div>
+        <div class="restore-actions">
+          <button id="btn-resume-saved" type="button" class="btn-primary btn-compact hidden">Resume Remaining Chapters</button>
+          <button id="btn-clear-saved" type="button" class="btn-secondary btn-compact">Clear Saved Project</button>
+        </div>
+      </div>
+
       <div class="composer-grid">
         <!-- Left Column: Text / Book Input -->
         <section class="sheet" aria-labelledby="manuscript-heading">
           <div class="sheet-header">
             <h2 id="manuscript-heading" class="sheet-title">1. Your Text or Book File</h2>
-            <span id="word-stats" class="mono-stat">0 words · ~0 min audio</span>
+            <span id="word-stats" class="mono-stat">0 words · 1 section · ~0 min</span>
           </div>
 
           <label id="doc-dropzone" class="dropzone" for="doc-file-input">
             <span class="dropzone-copy">
-              <strong>Upload a file</strong> (.txt, .md, .epub, or .pdf) — or paste your text below
+              <strong>Upload a book or document</strong> (.epub, .pdf, .md, or .txt) — or paste text below
             </span>
             <span class="btn-secondary">Choose File</span>
             <input id="doc-file-input" type="file" accept=".txt,.md,.markdown,.epub,.pdf" class="hidden" />
@@ -56,25 +70,31 @@
           <textarea
             id="manuscript-text"
             class="manuscript-input"
-            placeholder="Paste a paragraph, an article, or a full chapter here...&#10;&#10;Tip: Lines starting with &gt; automatically use your Quoted Passages voice."
+            placeholder="Paste an article, chapter, or multi-chapter book here...&#10;&#10;Tip: Use ## Chapter Headings to split long books into chapters so Chapter 1 plays right away while the rest generate in the background."
           ></textarea>
 
           <div class="meta-row">
             <div class="field" style="margin-bottom: 0;">
-              <label class="field-label" for="book-title">Audio Title (for filename)</label>
-              <input id="book-title" type="text" class="text-input" placeholder="e.g. Chapter 1 — The Tudor Crucible" />
+              <label class="field-label" for="book-title">Audio / Book Title</label>
+              <input id="book-title" type="text" class="text-input" placeholder="e.g. The Tudor Crucible" />
             </div>
             <div class="field" style="margin-bottom: 0;">
-              <label class="field-label" for="quote-voice">Quoted Passages Voice (&gt; Quotes)</label>
+              <label class="field-label" for="quote-voice">Dialogue &amp; Quotes Voice</label>
               <select id="quote-voice" class="select-input"></select>
             </div>
           </div>
+
+          <label class="check-row" for="auto-dialogue-toggle">
+            <input id="auto-dialogue-toggle" type="checkbox" checked />
+            <span>Automatically switch to Dialogue Voice for spoken quotes (<code>"..."</code>) and blockquotes (<code>&gt;</code>)</span>
+          </label>
+
           <p class="privacy-note">
-            100% private &amp; subscription-free: audio renders directly on your device using your browser's GPU/CPU, so your text never leaves your computer.
+            100% private &amp; subscription-free: audio renders locally on your device via WebGPU/WASM and auto-saves completed chapters in your browser so you never lose progress.
           </p>
         </section>
 
-        <!-- Right Column: Voice & Generate -->
+        <!-- Right Column: Voice, Live Read-Along & Export -->
         <aside class="sheet" aria-labelledby="settings-heading">
           <div class="sheet-header">
             <h2 id="settings-heading" class="sheet-title">2. Voice &amp; Download</h2>
@@ -93,17 +113,17 @@
           <div class="field">
             <label class="field-label" for="speed-slider">
               <span>Speaking Pace</span>
-              <span id="speed-readout" class="mono-stat">0.92x</span>
+              <span id="speed-readout" class="mono-stat">0.91x</span>
             </label>
-            <input id="speed-slider" type="range" class="range-input" min="0.82" max="1.15" step="0.02" value="0.92" />
+            <input id="speed-slider" type="range" class="range-input" min="0.82" max="1.15" step="0.01" value="0.91" />
           </div>
 
-          <div style="margin-top: 20px; display: flex; gap: 8px;">
+          <div style="margin-top: 18px; display: flex; gap: 8px;">
             <button id="btn-generate" type="button" class="btn-primary">Generate MP3 Audio</button>
-            <button id="btn-cancel" type="button" class="btn-secondary hidden">Stop</button>
+            <button id="btn-cancel" type="button" class="btn-secondary hidden">Pause</button>
           </div>
 
-          <!-- Live Job Progress -->
+          <!-- Live Job Progress + Read-Along Sentence Preview -->
           <div id="job-progress-panel" class="job-panel hidden" aria-live="polite">
             <div class="field-label" style="margin-bottom: 2px;">
               <span id="job-step-label">Preparing neural voice...</span>
@@ -112,23 +132,40 @@
             <div class="progress-track">
               <div id="job-progress-fill" class="progress-fill" style="width: 3%;"></div>
             </div>
+            <p id="job-live-sentence" class="live-sentence-preview hidden"></p>
             <span id="job-elapsed-label" class="mono-stat">Elapsed: 0s</span>
           </div>
 
           <!-- Error Banner -->
           <div id="job-error-banner" class="status-banner is-error hidden"></div>
 
-          <!-- Finished Audio Card -->
+          <!-- Active / Ready Audio Player Card -->
           <div id="job-result-card" class="result-card hidden">
-            <h3 id="result-title">Your Audio Is Ready</h3>
+            <div class="result-head">
+              <h3 id="result-title">Your Audio Is Ready</h3>
+              <span id="result-subtitle" class="mono-stat"></span>
+            </div>
             <audio id="result-audio-player" class="audio-player" controls></audio>
             <div class="action-links">
               <a id="result-download-mp3" class="link-btn" href="#" download="audio.mp3">Download MP3</a>
-              <a id="result-download-wav" class="link-btn is-outline" href="#" download="audio.wav">Download Lossless WAV</a>
+              <a id="result-download-wav" class="link-btn is-outline hidden" href="#" download="audio.wav">Lossless WAV</a>
+              <button id="btn-download-merged" type="button" class="link-btn hidden">Download Full Book (.mp3)</button>
+              <button id="btn-download-zip" type="button" class="link-btn is-outline hidden">All Chapters (.zip)</button>
             </div>
           </div>
         </aside>
       </div>
+
+      <!-- Interactive Multi-Chapter Queue -->
+      <section id="chapter-queue-section" class="shelf-section hidden" aria-labelledby="queue-heading">
+        <div class="sheet-header">
+          <div>
+            <h2 id="queue-heading" class="sheet-title">Chapter Queue</h2>
+            <p id="queue-summary" class="voice-desc-hint">Chapter 1 plays as soon as it finishes while remaining chapters render in the background.</p>
+          </div>
+        </div>
+        <div id="chapter-queue-list" class="chapter-queue-list"></div>
+      </section>
 
       <!-- Session Creations Shelf -->
       <section id="recent-shelf" class="shelf-section hidden" aria-labelledby="recent-heading">
@@ -274,6 +311,30 @@
           </thead>
           <tbody id="lexicon-tbody"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         TAB 4: AUDIOBOOK LIBRARY & PODCAST RSS FEED
+         =================================================================== -->
+    <section id="panel-library" class="tab-panel" role="tabpanel">
+      <div class="sheet">
+        <div class="sheet-header">
+          <div>
+            <h2 class="sheet-title">Mastered Research Audiobook Library &amp; Podcast Feed</h2>
+            <p class="brand-subtitle">Stream full multi-voice audiobooks in your browser, download chaptered <code>.m4b</code> editions for Apple Books, or subscribe in any podcast app.</p>
+          </div>
+          <div class="podcast-box">
+            <button id="btn-copy-rss" type="button" class="btn-secondary">Copy Podcast RSS URL</button>
+            <a class="link-btn is-outline" href="./podcast.xml" target="_blank" rel="noopener">Open RSS Feed</a>
+          </div>
+        </div>
+
+        <div id="rss-copied-banner" class="status-banner is-success hidden"></div>
+
+        <div id="library-grid" class="library-list">
+          <p class="mono-stat">Loading mastered audiobooks...</p>
+        </div>
       </div>
     </section>
   </div>

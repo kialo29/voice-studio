@@ -1,0 +1,20 @@
+{
+  "voice_name": "transatlantic-anchor",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/transatlantic-anchor.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "a",
+  "calibrated_speed": 0.96,
+  "timbre_donors": {
+    "hifi-american-john": 0.5,
+    "bm_daniel": 0.3,
+    "am_michael": 0.2
+  },
+  "prosody_donors": {
+    "hifi-american-john": 0.55,
+    "bm_daniel": 0.45
+  }
+}

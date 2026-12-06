@@ -170,6 +170,68 @@ def normalize_spoken_text(
     # Strip redundant parenthetical Greek / Hebrew script glosses e.g. `(τὸν ἀδελφὸν τοῦ Κυρίου)`
     text = re.sub(r"\([^)]*[\u0370-\u03ff\u1f00-\u1fff\u0590-\u05ff][^)]*\)", "", text)
     text = text.replace("יהוה", "YHWH")
+    # Avoid duplicate 'YHWH (Yahweh)' -> 'YHWH'
+    text = re.sub(r"\bYHWH\s*\(\s*Yahweh\s*\)", "YHWH", text, flags=re.IGNORECASE)
+
+    # Transliterate common standalone inline New Testament Greek key terms & Anatolian diacritics
+    for grk, lat in (
+        ("κύριος", "kyrios"),
+        ("θεός", "theos"),
+        ("βασιλεία", "basileia"),
+        ("σωτήρ", "soter"),
+        ("λόγος", "logos"),
+        ("ἀδελφός", "adelphos"),
+        ("σημεῖον", "semeion"),
+        ("εὐθέως", "eutheos"),
+        ("εὐθύς", "euthys"),
+        ("πολιτάρχης", "politarchs"),
+        ("ἐγώ εἰμι", "ego eimi"),
+        ("ἐγώ", "ego"),
+        ("δαιμονίζομαι", "daimonizomai"),
+        ("δαιμόνιον", "daimonion"),
+        ("ἄρχομαι", "archomai"),
+        ("καί", "kai"),
+        ("ζωή", "zoe"),
+        ("φῶς", "phos"),
+        ("ἀλήθεια", "aletheia"),
+        ("μέν", "men"),
+        ("δέ", "de"),
+        ("οὖν", "oun"),
+    ):
+        if grk in text:
+            text = text.replace(grk, lat)
+
+    for dia, plain in (
+        ("ğ", "g"),
+        ("Ğ", "G"),
+        ("ı", "i"),
+        ("š", "sh"),
+        ("Š", "S"),
+        ("ş", "sh"),
+        ("ḫ", "h"),
+        ("Ḫ", "H"),
+        ("ṣ", "s"),
+        ("Ṣ", "S"),
+        ("ṭ", "t"),
+        ("Ṭ", "T"),
+        ("ü", "u"),
+        ("ö", "o"),
+        ("û", "u"),
+    ):
+        if dia in text:
+            text = text.replace(dia, plain)
+
+    text = re.sub(r"δ\s*(?:¹³|13)C\b", "delta carbon-13", text)
+    text = re.sub(r"δ\s*(?:¹⁸|18)O\b", "delta oxygen-18", text)
+    text = re.sub(r"°\s*C\b", " degrees Celsius", text)
+
+    # Convert Unicode superscript negative exponents e.g. 10⁻²⁹ -> 10^{-29}
+    _sup_map = str.maketrans("⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "-0123456789")
+    text = re.sub(
+        r"10([⁻][⁰¹²³⁴⁵⁶⁷⁸⁹]+)",
+        lambda m: f"10^{{{m.group(1).translate(_sup_map)}}}",
+        text,
+    )
 
     if clean_academic:
         text = re.sub(
@@ -180,8 +242,12 @@ def normalize_spoken_text(
         text = re.sub(r"\([^)]*\.(?:py|csv|json|xlsx)[^)]*\)", "", text)
         # Strip multi-author academic parentheticals e.g. (Hoyle 2001; Bush 1996) or (Wood 2007)
         text = re.sub(r"\((?:[A-Z][A-Za-z'&\s.-]+\d{4}[a-z]?(?:;\s*)?)+\)", "", text)
-        # Strip parenthetical figure/panel callouts e.g. (Figure 4, Panel A)
+        # Strip parenthetical figure/panel callouts & dense statistical p-value brackets
         text = re.sub(r"\((?:see\s+)?Fig(?:ure|\.)\s*\d+[^)]*\)", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\([^)]*(?:Fisher\s+p|Mann-Whitney|LOOCV|p\s*[=<]\s*(?:0\.|10\^))[^)]*\)", "", text)
+
+    text = re.sub(r"\bNon-P\b", "Non-Priestly", text)
+    text = re.sub(r"\bLOOCV\b", "leave-one-out cross-validation", text)
 
     # Unwrap inline code backticks (`119` -> 119)
     text = re.sub(r"`([^`]+)`", r"\1", text)
@@ -201,7 +267,9 @@ def normalize_spoken_text(
     text = re.sub(r"\[[^\]]+\]\((?:[+-]?\d+(?:\.\d+)?|/[^)]*/|#[^)]*#)\)", _stash_prosody_link, text)
 
     # 2. LaTeX & scientific notation cleanup
+    text = re.sub(r"\$?p\s*[=<]\s*([0-9.]+)\s*×\s*10\^\{?-(\d+)\}?\$?", r"p less than 10 to the minus \2", text)
     text = re.sub(r"\$?p\s*<\s*10\^\{?-(\d+)\}?\$?", r"p less than 10 to the minus \1", text)
+    text = re.sub(r"10\^\{-(\d+)\}", r"10 to the minus \1", text)
     text = re.sub(r"\$?\\chi\^2\s*=\s*([0-9.,]+)\$?", r"chi-squared equals \1", text)
     text = re.sub(r"\$?\\chi\^2\$?", "chi-squared", text)
     text = re.sub(r"\$H'\$|\bH'\b", "Shannon H-prime", text)
@@ -239,7 +307,8 @@ def normalize_spoken_text(
     )
     text = re.sub(r"(\d+(?:\.\d+)?)%", r"\1 percent", text)
 
-    text = text.replace("↔", " and ").replace("→", " to ").replace("ρ", "rho")
+    text = text.replace("↔", " and ").replace("→", " to ")
+    text = re.sub(r"(?<!\w)ρ(?!\w)", "rho", text)
     text = re.sub(r"\bn\s*=\s*(\d+)", r"n equals \1", text)
     text = re.sub(r"\bp\s*=\s*(\d+\.\d+)", r"p equals \1", text)
 
@@ -368,7 +437,7 @@ def _parse_markdown_or_txt(
             return
 
         if para_role == "quote" and clean_academic:
-            if re.match(r"^\*{0,2}(?:Epistemic Provenance|\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])", joined):
+            if re.match(r"^\*{0,2}(?:(?:Note on\s+)?Epistemic Provenance|\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])", joined, flags=re.IGNORECASE):
                 para_role = "narrator"
                 para_voice = None
                 return

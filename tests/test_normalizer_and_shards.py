@@ -123,3 +123,32 @@ def test_chunk_splitting_never_breaks_normal_sentences_at_commas():
     txt = "Popular textbooks routinely attach neat, single-word labels, even when primary texts disagree."
     chunks = split_into_chunks(txt, max_chars=400)
     assert len(chunks) == 1
+
+
+def test_scholarly_ancient_greek_anatolian_and_lexicon():
+    from voice_studio.drive_inbox import parse_voice_tag_from_name
+
+    lex = load_lexicon()
+    raw = (
+        "At Wymondham and Rievaulx, Šuppiluliuma marched past Carchemish; "
+        "in Non-P texts YHWH (Yahweh) meets Utnapishtim while Josephus cites κύριος "
+        "(Fisher p = 0.002; Mann-Whitney p < 10^{-5}) with p < 10⁻²⁹."
+    )
+    norm = normalize_spoken_text(raw, lexicon=lex, clean_academic=True)
+    assert "wˈɪndəm" in norm
+    assert "ɹˈiːvQ" in norm
+    assert "ʃˌuːpɪluːljˈuːmə" in norm
+    assert "kˈɑːkɪmɪʃ" in norm
+    assert "Non Priestly" in norm
+    assert "Yahweh" not in norm or norm.lower().count("yahweh") <= 1
+    assert "kyrios" in norm
+    assert "Fisher" not in norm
+    assert "10 to the minus 29" in norm
+
+    title, voice = parse_voice_tag_from_name("My Market Notes [buffett].md")
+    assert title == "My Market Notes"
+    assert voice == "buffett-deep-v2"
+
+    eng_f5, target_f5, _, _ = resolve_voice_spec("f5:buffett-narrator")
+    assert eng_f5 == "f5" and target_f5 == "buffett-narrator"
+

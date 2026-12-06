@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.table import Table
 
 from voice_studio.cloud_farm import compute_balanced_shards, dispatch_cloud_render
+from voice_studio.drive_inbox import process_drive_inbox_once
 from voice_studio.engines.cloner_engine import CLONES_DIR, register_voice_clone
 from voice_studio.engines.kokoro_engine import SAMPLE_RATE, TRAINED_VOICES_DIR, load_voice_presets
 from voice_studio.gdrive_sync import upload_to_gdrive
@@ -173,14 +174,22 @@ def cmd_audition(args: argparse.Namespace) -> None:
 def cmd_clone(args: argparse.Namespace) -> None:
     if args.clone_action == "register":
         saved = register_voice_clone(args.name, Path(args.sample), max_sec=args.max_sec)
+        if getattr(args, "ref_text", None):
+            saved.with_suffix(".txt").write_text(args.ref_text.strip() + "\n", encoding="utf-8")
         console.print(
             f"[bold green]✓ Registered voice clone[/] [magenta]clone:{saved.stem}[/] → {saved}\n"
-            f"  • Fast CPU (110M Nano) : [cyan]voice-studio speak --voice clone:{saved.stem} -t \"...\" -o out.mp3[/]\n"
-            f"  • Studio HD (500M Full): [cyan]voice-studio speak --voice clone_hd:{saved.stem} -t \"...\" -o out.mp3[/]"
+            f"  • Fast CPU (110M Nano)        : [cyan]voice-studio speak --voice clone:{saved.stem} -t \"...\" -o out.mp3[/]\n"
+            f"  • Studio HD (500M Full)       : [cyan]voice-studio speak --voice clone_hd:{saved.stem} -t \"...\" -o out.mp3[/]\n"
+            f"  • Accent Flow-Match (F5-TTS)  : [cyan]voice-studio speak --voice f5:{saved.stem} -t \"...\" -o out.mp3[/]"
         )
     elif args.clone_action == "speak":
-        prefix = "clone_hd" if getattr(args, "hd", False) else "clone"
-        if args.voice.startswith(("clone:", "clone_hd:")):
+        if getattr(args, "f5", False):
+            prefix = "f5"
+        elif getattr(args, "hd", False):
+            prefix = "clone_hd"
+        else:
+            prefix = "clone"
+        if args.voice.startswith(("clone:", "clone_hd:", "f5:")):
             spec = args.voice
         else:
             spec = f"{prefix}:{args.voice}"
@@ -444,6 +453,22 @@ def cmd_ui(args: argparse.Namespace) -> None:
     run_web_studio(host=args.host, port=args.port)
 
 
+def cmd_watch_inbox(args: argparse.Namespace) -> None:
+    res = process_drive_inbox_once(
+        default_voice=args.voice,
+        quote_voice=None if args.quote_voice in ("none", "same", "") else args.quote_voice,
+        cloud_threshold_words=args.cloud_threshold_words,
+    )
+    folders = res["folders"]
+    console.print(
+        f"[bold green]✓ Drive Inbox Check Complete[/] — Processed [bold]{res['processed_count']}[/] new file(s)\n"
+        f"  • Inbox Folder     : {folders['inbox_url']}\n"
+        f"  • Completed Folder : {folders['completed_url']}"
+    )
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="voice-studio",
@@ -456,6 +481,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
     p_ui.add_argument("--port", type=int, default=8765, help="Bind port (default 8765)")
     p_ui.set_defaults(func=cmd_ui)
+
+    # watch-inbox
+    p_inb = sub.add_parser(
+        "watch-inbox",
+        help="Process '1. Inbox — Drop Text or Books Here' on Google Drive into mastered .m4b + .mp3 audiobooks",
+    )
+    p_inb.add_argument("-v", "--voice", default="hifi-british-phil", help="Default narrator voice if filename has no [tag]")
+    p_inb.add_argument("--quote-voice", default="archival-chronicler", help="Blockquote voice ('none' for single voice)")
+    p_inb.add_argument(
+        "--cloud-threshold-words",
+        type=int,
+        default=3500,
+        help="Automatically use 16-runner GitHub Actions cloud farm for books >= N words (default 3500)",
+    )
+    p_inb.add_argument("--json-out", default=None, help="Optional path to write JSON summary")
+    p_inb.set_defaults(func=cmd_watch_inbox)
 
     # voices
     p_voices = sub.add_parser("voices", help="List curated presets, studio-trained .pt packs, base voices, and clones")
@@ -518,13 +559,15 @@ def build_parser() -> argparse.ArgumentParser:
     c_reg.add_argument("name", help="Short identifier for the cloned voice (e.g. 'narrator-custom')")
     c_reg.add_argument("sample", help="Path to 5-15s clean speech WAV/MP3/M4A file")
     c_reg.add_argument("--max-sec", type=float, default=12.0, help="Max reference clip length in seconds (default 12s)")
+    c_reg.add_argument("--ref-text", default=None, help="Optional transcript of the reference clip (used by F5-TTS accent cloner)")
     c_spk = c_sub.add_parser("speak", help="Synthesize speech using a registered clone or WAV path")
     c_spk.add_argument("voice", help="Registered clone name or path to reference WAV")
     c_grp = c_spk.add_mutually_exclusive_group(required=True)
     c_grp.add_argument("-t", "--text", help="Text to synthesize")
     c_grp.add_argument("-i", "--input-file", help="Path to input text file")
     c_spk.add_argument("-o", "--out", default="output/cloned_speech.mp3", help="Output file (.mp3 or .wav)")
-    c_spk.add_argument("--hd", action="store_true", help="Use full 500M ChatterboxTTS (cfg_weight=0.65) for higher accent & timbre fidelity")
+    c_spk.add_argument("--hd", action="store_true", help="Use full 500M ChatterboxTTS (cfg_weight=0.65) for crisp studio fidelity")
+    c_spk.add_argument("--f5", action="store_true", help="Use 335M F5-TTS Flow-Matching DiT for exact regional accent preservation")
     c_spk.add_argument("--gdrive", action="store_true", help="Upload output to Google Drive")
     p_clone.set_defaults(func=cmd_clone)
 
