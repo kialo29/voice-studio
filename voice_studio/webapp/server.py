@@ -258,6 +258,7 @@ class StudioWebEngine:
                 }
             )
 
+        live_history = [it for it in self.history if Path(it.get("local_path", "")).exists()]
         return {
             "voice_groups": [
                 {"label": "Studio Human-Trained Voices (Fast)", "voices": trained_voices},
@@ -266,7 +267,7 @@ class StudioWebEngine:
                 {"label": "Individual Base Voices (Mixable)", "voices": base_voices},
             ],
             "lexicon": load_lexicon(),
-            "history": self.history[:15],
+            "history": live_history[:15],
         }
 
     def preview_voice(self, voice_spec: str, speed: Optional[float] = None, text: Optional[str] = None) -> dict:
