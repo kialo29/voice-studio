@@ -1,0 +1,178 @@
+name: Render Audiobook (16-Runner Parallel Cloud Farm)
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Job ID under jobs/<job_id>/book_plan.json"
+        required: true
+        type: string
+      voice:
+        description: "Primary narrator voice preset or blend formula"
+        required: false
+        default: "oxford-narrator"
+        type: string
+      quote_voice:
+        description: "Blockquote / primary-source voice preset (leave blank for single-voice)"
+        required: false
+        default: "archival-chronicler"
+        type: string
+      speed:
+        description: "Optional global speed override (e.g. 0.95)"
+        required: false
+        default: ""
+        type: string
+      shards:
+        description: "Max parallel runners (1-20, default 16)"
+        required: false
+        default: "16"
+        type: string
+      bitrate:
+        description: "M4B AAC bitrate (default 96k)"
+        required: false
+        default: "96k"
+        type: string
+      need_cloner:
+        description: "Provision .venv-cloner for zero-shot voice cloning"
+        required: false
+        default: "false"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Partition Book into Balanced Shards
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.partition.outputs.matrix }}
+      shard_count: ${{ steps.partition.outputs.shard_count }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Cache Voice Studio Python & HF Models
+        uses: actions/cache@v4
+        with:
+          path: |
+            .venv
+            ~/.cache/huggingface
+          key: voice-studio-core-v1-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+      - name: Ensure Core Environment
+        run: |
+          if [[ ! -x .venv/bin/voice-studio ]]; then
+            bash scripts/setup.sh --core-only
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng libsndfile1
+          fi
+      - id: partition
+        name: Compute Balanced Shard Matrix
+        run: |
+          mkdir -p /tmp/shards
+          .venv/bin/voice-studio shard-plan \
+            --plan "jobs/${{ inputs.job_id }}/book_plan.json" \
+            --max-shards "${{ inputs.shards }}" \
+            --out-dir /tmp/shards
+          MATRIX_JSON=$(cat /tmp/shards/matrix.json)
+          SHARD_COUNT=$(jq '.include | length' /tmp/shards/matrix.json)
+          echo "matrix=$MATRIX_JSON" >> "$GITHUB_OUTPUT"
+          echo "shard_count=$SHARD_COUNT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-specs-${{ inputs.job_id }}
+          path: /tmp/shards/shard_*.json
+          retention-days: 1
+
+  synthesize:
+    name: Synthesize Shard ${{ matrix.shard_id }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      max-parallel: 16
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install System Audio Packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng libsndfile1
+      - name: Cache Core Env & Kokoro Weights
+        uses: actions/cache@v4
+        with:
+          path: |
+            .venv
+            ~/.cache/huggingface
+          key: voice-studio-core-v1-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+      - name: Ensure Core Environment
+        run: |
+          if [[ ! -x .venv/bin/voice-studio ]]; then
+            bash scripts/setup.sh --core-only
+          fi
+      - name: Provision Cloner Environment (if needed)
+        if: inputs.need_cloner == 'true'
+        run: bash scripts/setup.sh --cloner-only
+      - uses: actions/download-artifact@v4
+        with:
+          name: shard-specs-${{ inputs.job_id }}
+          path: /tmp/shards
+      - name: Synthesize Assigned Segments
+        run: |
+          SPEED_FLAG=""
+          if [[ -n "${{ inputs.speed }}" ]]; then
+            SPEED_FLAG="--speed ${{ inputs.speed }}"
+          fi
+          QUOTE_FLAG=""
+          if [[ -n "${{ inputs.quote_voice }}" ]]; then
+            QUOTE_FLAG="--quote-voice ${{ inputs.quote_voice }}"
+          fi
+          .venv/bin/voice-studio shard-worker \
+            --plan "jobs/${{ inputs.job_id }}/book_plan.json" \
+            --shard-spec "/tmp/shards/shard_${{ matrix.shard_id }}.json" \
+            --out-dir "/tmp/wavs_${{ matrix.shard_id }}" \
+            --voice "${{ inputs.voice }}" \
+            $QUOTE_FLAG $SPEED_FLAG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-wavs-${{ inputs.job_id }}-${{ matrix.shard_id }}
+          path: /tmp/wavs_${{ matrix.shard_id }}/*.wav
+          retention-days: 1
+
+  master:
+    name: Master Chapters & Compile M4B Audiobook
+    needs: [plan, synthesize]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install System Audio Packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng libsndfile1
+      - name: Cache Core Env
+        uses: actions/cache@v4
+        with:
+          path: |
+            .venv
+            ~/.cache/huggingface
+          key: voice-studio-core-v1-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+      - name: Ensure Core Environment
+        run: |
+          if [[ ! -x .venv/bin/voice-studio ]]; then
+            bash scripts/setup.sh --core-only
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-wavs-${{ inputs.job_id }}-*
+          path: /tmp/all_shards
+          merge-multiple: true
+      - name: Stitch, Broadcast-Master & Package M4B
+        run: |
+          mkdir -p /tmp/final_audiobook
+          .venv/bin/voice-studio shard-merge \
+            --plan "jobs/${{ inputs.job_id }}/book_plan.json" \
+            --segments-dir /tmp/all_shards \
+            --out-dir /tmp/final_audiobook \
+            --bitrate "${{ inputs.bitrate }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audiobook-${{ inputs.job_id }}
+          path: /tmp/final_audiobook/*
+          retention-days: 7

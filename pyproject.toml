@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-studio"
+version = "1.0.0"
+description = "Zero-subscription AI Voice & Audiobook Studio — Kokoro-82M voice mixer, CPU zero-shot voice cloning, multi-voice M4B audiobook compiler, yt-studio synced timestamps, and 16-runner GitHub Actions cloud farm."
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "kokoro>=0.9.4",
+  "misaki[en]>=0.9.4",
+  "soundfile>=0.12.1",
+  "scipy>=1.11.0",
+  "numpy>=1.26.0",
+  "ebooklib>=0.18",
+  "beautifulsoup4>=4.12.0",
+  "lxml>=5.0.0",
+  "pypdf>=4.0.0",
+  "mutagen>=1.47.0",
+  "pillow>=10.0.0",
+  "rich>=13.0.0",
+]
+
+[project.scripts]
+voice-studio = "voice_studio.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["voice_studio*"]

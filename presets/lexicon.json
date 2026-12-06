@@ -1,0 +1,25 @@
+{
+  "_comment": "Custom pronunciation overrides. Values can be plain phonetic respellings or Kokoro IPA markdown like [Kokoro](/kˈOkəɹO/).",
+  "replacements": {
+    "Ewtopia": "Utopia",
+    "landsknechts": "lahnds-knekts",
+    "Landsknechts": "Lahnds-knekts",
+    "arquebusiers": "ahr-kwuh-buh-seerz",
+    "seigniorage": "sayn-yor-ij",
+    "Ugarit": "Oo-gah-reet",
+    "Hattusa": "Hah-too-shah",
+    "Alashiya": "Ah-lah-shee-yah",
+    "Emar": "Eh-mahr",
+    "Merenptah": "Meh-ren-ptah",
+    "Tiglath-Pileser": "Tig-lath Pih-lee-zer",
+    "Ashurbanipal": "Ah-shoor-bah-nee-pahl",
+    "Sennacherib": "Seh-nak-uh-rib",
+    "Josiah": "Joh-sigh-uh",
+    "Yehud": "Yeh-hood",
+    "Koine": "Koy-nay",
+    "Oxyrhynchus": "Ok-see-rink-us",
+    "Framlingham": "Fram-ling-um",
+    "Mousehold": "Mows-hold",
+    "Pontefract": "Pon-tih-frakt"
+  }
+}
