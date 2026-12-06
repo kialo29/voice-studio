@@ -417,11 +417,15 @@ CONTRASTIVE_OPENERS = (
 
 def smooth_punctuation_for_natural_flow(sentence: str) -> str:
     """
-    Smooths over-punctuated written adjective pairs while keeping real clause commas intact.
+    Smooths over-punctuated written adjective pairs while guiding syntactic grouping on long gerund subjects.
     """
     s = sentence.strip()
     # Coordinate short adjective comma e.g. "attach neat, single word labels" -> smooth flow without 300ms stop
     s = re.sub(r"\b(neat|clear|short|brief|pure|flat|cold|warm|deep|rich),\s+(single|simple|plain|pure|raw|hard)\b", r"\1 \2", s, flags=re.IGNORECASE)
+    # Discourse pivot + long gerund subject ("Yet normalizing judicial executions... overturns") -> "Yet, normalizing..."
+    # Prevents Kokoro from running out of breath mid-verb between the verb and its direct object!
+    if len(s.split()) >= 11:
+        s = re.sub(r"^(Yet|Still|Thus|Hence)\s+([a-z]+ing\b)", r"\1, \2", s)
     return s
 
 
