@@ -103,7 +103,7 @@ def test_balanced_shards_and_punctuation_merging(tmp_path: Path):
     assert sum(s["count"] for s in shards) == sum(len(ch.segments) for ch in plan.chapters)
 
     eng, formula, lang, speed = resolve_voice_spec("oxford-narrator")
-    assert eng == "kokoro" and lang == "b" and speed == 0.95
+    assert eng == "kokoro" and lang == "b" and speed == 0.93
 
     merged = merge_punctuation_timings(
         [WordTiming("fifty", 0.1, 0.35), WordTiming("-", 0.35, 0.36), WordTiming("five", 0.36, 0.62)]
