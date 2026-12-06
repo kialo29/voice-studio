@@ -28,11 +28,9 @@ This provisions:
 - `.venv` — Core Kokoro-82M + Point-and-Click Web Studio + Studio `.pt` Voice Trainer + multi-format audiobook compiler + `.venv/bin/voice-studio` CLI
 - `.venv-cloner` — Isolated zero-shot voice cloner (`Chatterbox-Nano` + 500M `ChatterboxTTS` HD)
 
-### Launch the Point-and-Click Web Studio (Zero Coding Required)
-```bash
-.venv/bin/voice-studio ui --port 8765
-```
-Paste large text chunks or drop `.txt` / `.md` / `.epub` / `.pdf` files, sample or blend voices visually, clone voices from any `.mp3`/`.mp4` file, and download mastered `.mp3` or chaptered `.m4b` audiobooks (with automatic Google Drive sync).
+### Open the Zero-Setup Browser Web App (No Coding or Install Required)
+- **Live Web App:** **[https://kialo29.github.io/voice-studio/](https://kialo29.github.io/voice-studio/)** — runs `Kokoro-82M` + all 4 studio-trained `.bin` voicepacks directly in your browser on WebGPU/WASM (100% private, \$0, works anywhere).
+- Or launch the local Python studio server: `.venv/bin/voice-studio ui --port 8765`
 
 ---
 
