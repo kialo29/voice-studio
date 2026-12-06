@@ -114,11 +114,12 @@ class ClonerEngine:
         text: str,
         clone_target: str,
         use_cache: bool = True,
+        mode: str = "turbo",
     ) -> SynthResult:
         clean_text = strip_markup_for_plain_cloner(text)
         prompt_wav = resolve_clone_prompt_wav(clone_target)
         prompt_stat = f"{prompt_wav.name}:{prompt_wav.stat().st_size}:{int(prompt_wav.stat().st_mtime)}"
-        cache_key = hashlib.sha256(f"clone-nano-v2|{prompt_stat}|{clean_text}".encode("utf-8")).hexdigest()[:24]
+        cache_key = hashlib.sha256(f"clone-{mode}-v2|{prompt_stat}|{clean_text}".encode("utf-8")).hexdigest()[:24]
         wav_cache = self.cache_dir / f"{cache_key}.wav"
 
         if use_cache and wav_cache.exists():
@@ -133,6 +134,7 @@ class ClonerEngine:
             json.dumps(
                 {
                     "cmd": "synth",
+                    "mode": mode,
                     "text": clean_text,
                     "prompt_wav": str(prompt_wav),
                     "out_wav": str(raw_out),

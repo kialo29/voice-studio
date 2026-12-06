@@ -56,8 +56,10 @@ class VoiceRouter:
         need_timings: bool = False,
     ) -> SynthResult:
         engine_type, target, _, _ = resolve_voice_spec(voice_spec, override_speed=speed)
+        if engine_type == "clone_hd":
+            return self.cloner.synthesize(text=text, clone_target=target, use_cache=use_cache, mode="hd")
         if engine_type == "clone":
-            return self.cloner.synthesize(text=text, clone_target=target, use_cache=use_cache)
+            return self.cloner.synthesize(text=text, clone_target=target, use_cache=use_cache, mode="turbo")
         return self.kokoro.synthesize(
             text=text,
             voice_spec=voice_spec,

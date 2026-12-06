@@ -175,10 +175,15 @@ def cmd_clone(args: argparse.Namespace) -> None:
         saved = register_voice_clone(args.name, Path(args.sample), max_sec=args.max_sec)
         console.print(
             f"[bold green]✓ Registered voice clone[/] [magenta]clone:{saved.stem}[/] → {saved}\n"
-            f"Use it anywhere via: [cyan]voice-studio speak --voice clone:{saved.stem} -t \"...\" -o out.mp3[/]"
+            f"  • Fast CPU (110M Nano) : [cyan]voice-studio speak --voice clone:{saved.stem} -t \"...\" -o out.mp3[/]\n"
+            f"  • Studio HD (500M Full): [cyan]voice-studio speak --voice clone_hd:{saved.stem} -t \"...\" -o out.mp3[/]"
         )
     elif args.clone_action == "speak":
-        spec = args.voice if args.voice.startswith("clone:") else f"clone:{args.voice}"
+        prefix = "clone_hd" if getattr(args, "hd", False) else "clone"
+        if args.voice.startswith(("clone:", "clone_hd:")):
+            spec = args.voice
+        else:
+            spec = f"{prefix}:{args.voice}"
         ns = argparse.Namespace(
             text=args.text,
             input_file=args.input_file,
@@ -507,6 +512,7 @@ def build_parser() -> argparse.ArgumentParser:
     c_grp.add_argument("-t", "--text", help="Text to synthesize")
     c_grp.add_argument("-i", "--input-file", help="Path to input text file")
     c_spk.add_argument("-o", "--out", default="output/cloned_speech.mp3", help="Output file (.mp3 or .wav)")
+    c_spk.add_argument("--hd", action="store_true", help="Use full 500M ChatterboxTTS (cfg_weight=0.65) for higher accent & timbre fidelity")
     c_spk.add_argument("--gdrive", action="store_true", help="Upload output to Google Drive")
     p_clone.set_defaults(func=cmd_clone)
 

@@ -109,6 +109,9 @@ def resolve_kokoro_token(token: str) -> Tuple[str, Optional[str], Optional[float
 
 def resolve_voice_spec(voice_spec: str, override_speed: Optional[float] = None) -> Tuple[str, str, str, float]:
     spec = voice_spec.strip()
+    if spec.startswith("clone_hd:"):
+        target = spec[len("clone_hd:") :].strip()
+        return ("clone_hd", target, "en", override_speed or 1.0)
     if spec.startswith("clone:"):
         target = spec[len("clone:") :].strip()
         return ("clone", target, "en", override_speed or 1.0)

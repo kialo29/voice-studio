@@ -551,3 +551,109 @@ def stream_hifi_tts_for_gpu(
                 }
             )
     return collected
+
+
+def slice_and_transcribe_long_audio_gpu(
+    audio_path: Path,
+    speaker_name: str = "custom_narrator",
+    max_minutes: float = 35.0,
+    target_sr: int = 24000,
+    whisper_model_size: str = "small.en",
+) -> List[dict]:
+    """
+    Turns a single long vocal-extracted `.mp3` / `.wav` / `.m4a` file (e.g. a 35-minute documentary
+    in `/content/drive/MyDrive/Voices/...`) into hundreds of studio-filtered `(audio_24k, transcript)`
+    training pairs on Colab GPU using `faster-whisper` utterance timestamps + `assess_clip_quality`.
+    """
+    import subprocess
+    import tempfile
+    from faster_whisper import WhisperModel  # Installed in Colab GPU environment
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        wav_24k_path = Path(tmp.name)
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(audio_path),
+            "-t",
+            str(max_minutes * 60.0 + 30.0),
+            "-ac",
+            "1",
+            "-ar",
+            str(target_sr),
+            str(wav_24k_path),
+        ],
+        check=True,
+    )
+    pcm_all, sr = sf.read(str(wav_24k_path), dtype="float32")
+    wav_24k_path.unlink(missing_ok=True)
+
+    whisper = WhisperModel(whisper_model_size, device="cuda", compute_type="float16")
+    segments_iter, _ = whisper.transcribe(pcm_all, beam_size=5, vad_filter=True)
+
+    records: List[dict] = []
+    acc_sec = 0.0
+    target_sec = max_minutes * 60.0
+
+    # Group consecutive short Whisper segments into natural 4.0–12.5s sentence utterances
+    buf_start: Optional[float] = None
+    buf_end: float = 0.0
+    buf_texts: List[str] = []
+
+    def _flush_buf() -> None:
+        nonlocal buf_start, buf_end, buf_texts, acc_sec
+        if buf_start is None or not buf_texts:
+            buf_start, buf_texts = None, []
+            return
+        i0 = max(0, int((buf_start - 0.08) * sr))
+        i1 = min(len(pcm_all), int((buf_end + 0.12) * sr))
+        seg_pcm = pcm_all[i0:i1]
+        txt = clean_transcript_text(" ".join(buf_texts))
+        rep = assess_clip_quality(seg_pcm, sr, transcript=txt, min_dur=3.2, max_dur=13.5, min_snr_db=22.0)
+        if rep.passed:
+            pk = float(np.max(np.abs(seg_pcm)))
+            if pk > 1e-4:
+                seg_pcm = seg_pcm * (0.7079 / pk)
+            records.append(
+                {
+                    "speaker": speaker_name,
+                    "speaker_name": speaker_name,
+                    "text": txt,
+                    "audio": {"array": seg_pcm.astype(np.float32), "sampling_rate": target_sr},
+                    "duration_sec": rep.duration_sec,
+                    "snr_db": rep.snr_db,
+                }
+            )
+            acc_sec += rep.duration_sec
+        buf_start, buf_texts = None, []
+
+    for seg in segments_iter:
+        if acc_sec >= target_sec:
+            break
+        s_txt = seg.text.strip()
+        if not s_txt:
+            continue
+        if buf_start is None:
+            buf_start = float(seg.start)
+            buf_end = float(seg.end)
+            buf_texts = [s_txt]
+        elif (float(seg.end) - buf_start) <= 11.5 and (float(seg.start) - buf_end) <= 0.85:
+            buf_end = float(seg.end)
+            buf_texts.append(s_txt)
+        else:
+            _flush_buf()
+            buf_start = float(seg.start)
+            buf_end = float(seg.end)
+            buf_texts = [s_txt]
+
+        if buf_start is not None and (buf_end - buf_start) >= 4.2 and s_txt.endswith((".", "!", "?")):
+            _flush_buf()
+
+    _flush_buf()
+    return records
