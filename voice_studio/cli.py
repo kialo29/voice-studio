@@ -438,12 +438,24 @@ def cmd_shard_merge(args: argparse.Namespace) -> None:
     console.print(f"Merged & mastered M4B: {summary['m4b_path']} ({summary['duration_sec']}s)")
 
 
+def cmd_ui(args: argparse.Namespace) -> None:
+    from voice_studio.webapp.server import run_web_studio
+
+    run_web_studio(host=args.host, port=args.port)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="voice-studio",
-        description="Zero-subscription AI Voice & Audiobook Studio (Kokoro-82M Mixer + Studio Trainer + CPU Cloner + M4B + Cloud Farm)",
+        description="Zero-subscription AI Voice & Audiobook Studio (Web UI + Kokoro-82M Mixer + Studio Trainer + CPU Cloner + M4B + Cloud Farm)",
     )
     sub = p.add_subparsers(dest="command", required=True)
+
+    # ui
+    p_ui = sub.add_parser("ui", help="Launch the point-and-click Web Studio interface")
+    p_ui.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
+    p_ui.add_argument("--port", type=int, default=8765, help="Bind port (default 8765)")
+    p_ui.set_defaults(func=cmd_ui)
 
     # voices
     p_voices = sub.add_parser("voices", help="List curated presets, studio-trained .pt packs, base voices, and clones")

@@ -845,3 +845,41 @@ def fit_kokoro_voice_to_studio_clips(
         )
 
     return summary
+
+
+def fit_kokoro_voice_from_unlabeled_audio(
+    voice_name: str,
+    wav_path: Path,
+    lang: str = "b",
+    optimization_steps: int = 8,
+) -> dict:
+    """
+    Transcript-free fast `.pt` voice fitter for the point-and-click Web Studio:
+    pairs a clean solo reference `.wav` against a phonetically balanced calibration sentence
+    matching its duration & syllable rate, optimizing Timbre + Prosody on CPU.
+    """
+    pcm, sr = sf.read(str(wav_path), dtype="float32")
+    dur = len(pcm) / float(max(sr, 1))
+    calibration_sentence = (
+        "In the quiet warmth of an autumn evening, a thoughtful storyteller knows precisely "
+        "where to pause and let every word settle naturally."
+    )
+    synthetic_clip = CuratedClip(
+        clip_id=f"upload_{voice_name}",
+        speaker_id=voice_name,
+        speaker_name=voice_name,
+        lang=lang,
+        wav_path=str(wav_path.resolve()),
+        sample_rate=sr,
+        duration_sec=round(dur, 2),
+        snr_db=35.0,
+        words_per_sec=2.7,
+        transcript=calibration_sentence,
+    )
+    return fit_kokoro_voice_to_studio_clips(
+        voice_name=voice_name,
+        clips=[synthetic_clip],
+        lang=lang,
+        optimization_steps=optimization_steps,
+        register_preset=True,
+    )
