@@ -45,6 +45,14 @@ def test_heteronyms_emphasis_and_hyphen_demashing():
     ps_past = KPipeline.tokens_to_ps(tks_past)
     assert "ɹˈɛd" in ps_past, f"Expected past /ɹˈɛd/, got: {ps_past}"
 
+    s_prop = normalize_spoken_text("By candlelight, Margaret read the parchment twice.", lexicon=lex)
+    _, tks_prop = p.g2p(s_prop)
+    assert "ɹˈɛd" in KPipeline.tokens_to_ps(tks_prop)
+
+    s_ques = normalize_spoken_text("Did Margaret read the letter?", lexicon=lex)
+    _, tks_ques = p.g2p(s_ques)
+    assert "ɹˈiːd" in KPipeline.tokens_to_ps(tks_ques)
+
     # 2. Metal 'lead' (/lˈɛd/) vs verb 'lead' (/lˈiːd/) + Mousehold (/mˈWshQld/)
     s_lead = normalize_spoken_text(
         "Heavy lead shot on Mousehold Heath can lead an army.",

@@ -31,6 +31,7 @@ SAMPLE_RATE = 24000
 MIN_NARRATIVE_STYLE_IDX = 75
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 PRESETS_FILE = ROOT_DIR / "presets" / "voices.json"
+TRAINED_VOICES_DIR = ROOT_DIR / "voices" / "trained"
 
 
 @dataclass
@@ -53,6 +54,59 @@ def load_voice_presets() -> dict:
     return {"presets": {}, "featured_base_voices": []}
 
 
+def parse_weighted_voice_entry(entry: str) -> Tuple[str, float]:
+    """Parses `voice_id_or_path[:weight]` safely even when `trained:<name>` contains a colon."""
+    entry = entry.strip()
+    if ":" in entry:
+        lhs, rhs = entry.rsplit(":", 1)
+        try:
+            wt = float(rhs)
+            if lhs.strip():
+                return lhs.strip(), wt
+        except ValueError:
+            pass
+    return entry, 1.0
+
+
+def resolve_kokoro_token(token: str) -> Tuple[str, Optional[str], Optional[float]]:
+    """
+    Resolves `trained:<name>`, relative/absolute `.pt` paths, or standard Kokoro IDs (`bm_george`)
+    into `(loadable_id_or_abs_pt, lang_hint, speed_hint)`.
+    """
+    tok = token.strip()
+    pt_candidate: Optional[Path] = None
+    if tok.startswith("trained:"):
+        stem = tok[len("trained:") :].strip()
+        if stem.endswith(".pt"):
+            stem = stem[:-3]
+        pt_candidate = TRAINED_VOICES_DIR / f"{stem}.pt"
+    elif tok.endswith(".pt"):
+        p = Path(tok)
+        pt_candidate = p if p.exists() else (ROOT_DIR / tok)
+
+    if pt_candidate is not None:
+        resolved_pt = pt_candidate.resolve()
+        meta_file = resolved_pt.with_name(f"{resolved_pt.stem}.meta.json")
+        lang_hint: Optional[str] = None
+        speed_hint: Optional[float] = None
+        if meta_file.exists():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                lang_hint = meta.get("lang")
+                if meta.get("calibrated_speed") is not None:
+                    speed_hint = float(meta["calibrated_speed"])
+            except Exception:
+                pass
+        if lang_hint is None:
+            stem_l = resolved_pt.stem.lower()
+            if len(stem_l) >= 3 and stem_l[:2] in ("af", "am", "bf", "bm") and stem_l[2] == "_":
+                lang_hint = stem_l[0]
+        return str(resolved_pt), lang_hint, speed_hint
+
+    lang = tok[0] if len(tok) >= 3 and tok[1] in ("f", "m") and tok[2] == "_" else None
+    return tok, lang, None
+
+
 def resolve_voice_spec(voice_spec: str, override_speed: Optional[float] = None) -> Tuple[str, str, str, float]:
     spec = voice_spec.strip()
     if spec.startswith("clone:"):
@@ -70,9 +124,11 @@ def resolve_voice_spec(voice_spec: str, override_speed: Optional[float] = None) 
         return (engine, formula, lang, speed)
 
     parts = [pt.strip() for pt in re.split(r"[+,]", spec) if pt.strip()]
-    first_id = parts[0].split(":")[0].strip()
-    lang = first_id[0] if len(first_id) >= 3 and first_id[1] in ("f", "m") else "a"
-    speed = override_speed if override_speed is not None else 1.0
+    first_tok, _ = parse_weighted_voice_entry(parts[0])
+    _, lang_hint, speed_hint = resolve_kokoro_token(first_tok)
+    lang = lang_hint or "a"
+    default_spd = speed_hint if (len(parts) == 1 and speed_hint is not None) else 1.0
+    speed = override_speed if override_speed is not None else default_spd
     return ("kokoro", spec, lang, speed)
 
 
@@ -139,11 +195,9 @@ class KokoroEngine:
         entries = [e.strip() for e in re.split(r"[+,]", formula) if e.strip()]
         parsed: List[Tuple[str, float]] = []
         for entry in entries:
-            if ":" in entry:
-                vid, wt_str = entry.split(":", 1)
-                parsed.append((vid.strip(), float(wt_str)))
-            else:
-                parsed.append((entry.strip(), 1.0))
+            tok, wt = parse_weighted_voice_entry(entry)
+            resolved_id_or_pt, _, _ = resolve_kokoro_token(tok)
+            parsed.append((resolved_id_or_pt, wt))
 
         total_w = sum(w for _, w in parsed) or 1.0
         blended: Optional[torch.FloatTensor] = None
@@ -236,8 +290,17 @@ class KokoroEngine:
             raise ValueError(f"KokoroEngine received non-kokoro voice_spec: {voice_spec}")
 
         mode_tag = "timed" if need_timings else "flow"
+        pt_sig_parts: List[str] = []
+        for e in re.split(r"[+,]", formula):
+            if not e.strip():
+                continue
+            tok, _ = parse_weighted_voice_entry(e)
+            resolved_tok, _, _ = resolve_kokoro_token(tok)
+            if resolved_tok.endswith(".pt") and Path(resolved_tok).exists():
+                pt_sig_parts.append(f"{resolved_tok}:{Path(resolved_tok).stat().st_mtime_ns}")
+        pt_sig = "|".join(pt_sig_parts)
         cache_key = hashlib.sha256(
-            f"kokoro-v3|{mode_tag}|{formula}|{lang_code}|{eff_speed:.3f}|{text}".encode("utf-8")
+            f"kokoro-v3|{mode_tag}|{formula}|{pt_sig}|{lang_code}|{eff_speed:.3f}|{text}".encode("utf-8")
         ).hexdigest()[:24]
         wav_cache = self.cache_dir / f"{cache_key}.wav"
         ts_cache = self.cache_dir / f"{cache_key}.words.json"

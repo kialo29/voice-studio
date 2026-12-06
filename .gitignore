@@ -10,6 +10,7 @@ output/
 voices/clones/*.wav
 voices/clones/*.mp3
 voices/clones/*.safetensors
+voices/datasets/
 jobs/*.json
 !jobs/.gitkeep
 *.wav

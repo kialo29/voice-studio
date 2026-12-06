@@ -11,7 +11,7 @@
       "engine": "kokoro",
       "formula": "bm_lewis:0.60+am_onyx:0.40",
       "lang": "b",
-      "speed": 0.90,
+      "speed": 0.9,
       "description": "Deep, gravitas-heavy chronicler for primary-source blockquotes, decrees, and manifestos"
     },
     "warm-storyteller": {
@@ -25,7 +25,7 @@
       "engine": "kokoro",
       "formula": "am_michael:0.55+bm_daniel:0.45",
       "lang": "a",
-      "speed": 1.00,
+      "speed": 1.0,
       "description": "Crisp mid-Atlantic male explainer voice (ideal drop-in replacement for yt-studio videos)"
     },
     "bbc-presenter": {
@@ -55,24 +55,125 @@
       "lang": "a",
       "speed": 0.96,
       "description": "Authoritative American non-fiction & business audiobook narrator"
+    },
+    "hifi-british-phil": {
+      "engine": "kokoro",
+      "formula": "voices/trained/hifi-british-phil.pt",
+      "lang": "b",
+      "speed": 0.91,
+      "description": "Studio-trained .pt voicepack fitted to Phil Benson (44.1 kHz HiFi-TTS, 131.6 Hz F0, +29.3% closer than bm_lewis)"
+    },
+    "hifi-american-john": {
+      "engine": "kokoro",
+      "formula": "voices/trained/hifi-american-john.pt",
+      "lang": "a",
+      "speed": 0.95,
+      "description": "Studio-trained .pt voicepack fitted to John Van Stan (44.1 kHz HiFi-TTS, 128.5 Hz F0, +11.0% closer than am_adam)"
+    },
+    "hifi-storyteller-cori": {
+      "engine": "kokoro",
+      "formula": "voices/trained/hifi-storyteller-cori.pt",
+      "lang": "b",
+      "speed": 0.92,
+      "description": "Studio-trained .pt voicepack fitted to Cori Samuel (44.1 kHz HiFi-TTS, 199.2 Hz F0, +40.3% closer than af_bella)"
     }
   },
   "featured_base_voices": [
-    {"id": "af_heart", "lang": "a", "accent": "US Female", "notes": "Top-rated warm natural all-rounder"},
-    {"id": "af_bella", "lang": "a", "accent": "US Female", "notes": "Soft, expressive narrative tone"},
-    {"id": "af_nicole", "lang": "a", "accent": "US Female", "notes": "Intimate, calm studio tone"},
-    {"id": "af_sarah", "lang": "a", "accent": "US Female", "notes": "Clear, conversational delivery"},
-    {"id": "am_michael", "lang": "a", "accent": "US Male", "notes": "Clean, grounded documentary narrator"},
-    {"id": "am_fenrir", "lang": "a", "accent": "US Male", "notes": "Resonant, energetic masculine voice"},
-    {"id": "am_onyx", "lang": "a", "accent": "US Male", "notes": "Deep bass baritone"},
-    {"id": "am_adam", "lang": "a", "accent": "US Male", "notes": "Classic American audiobook cadence"},
-    {"id": "am_echo", "lang": "a", "accent": "US Male", "notes": "Smooth, modern podcast host"},
-    {"id": "bf_emma", "lang": "b", "accent": "UK Female", "notes": "Polished RP British narrator"},
-    {"id": "bf_isabella", "lang": "b", "accent": "UK Female", "notes": "Warm literary British storyteller"},
-    {"id": "bf_alice", "lang": "b", "accent": "UK Female", "notes": "Bright, crisp British delivery"},
-    {"id": "bm_george", "lang": "b", "accent": "UK Male", "notes": "Classic authoritative British historian"},
-    {"id": "bm_fable", "lang": "b", "accent": "UK Male", "notes": "Expressive British storyteller"},
-    {"id": "bm_daniel", "lang": "b", "accent": "UK Male", "notes": "Crisp BBC-style analytical voice"},
-    {"id": "bm_lewis", "lang": "b", "accent": "UK Male", "notes": "Measured, deep British gravitas"}
+    {
+      "id": "af_heart",
+      "lang": "a",
+      "accent": "US Female",
+      "notes": "Top-rated warm natural all-rounder"
+    },
+    {
+      "id": "af_bella",
+      "lang": "a",
+      "accent": "US Female",
+      "notes": "Soft, expressive narrative tone"
+    },
+    {
+      "id": "af_nicole",
+      "lang": "a",
+      "accent": "US Female",
+      "notes": "Intimate, calm studio tone"
+    },
+    {
+      "id": "af_sarah",
+      "lang": "a",
+      "accent": "US Female",
+      "notes": "Clear, conversational delivery"
+    },
+    {
+      "id": "am_michael",
+      "lang": "a",
+      "accent": "US Male",
+      "notes": "Clean, grounded documentary narrator"
+    },
+    {
+      "id": "am_fenrir",
+      "lang": "a",
+      "accent": "US Male",
+      "notes": "Resonant, energetic masculine voice"
+    },
+    {
+      "id": "am_onyx",
+      "lang": "a",
+      "accent": "US Male",
+      "notes": "Deep bass baritone"
+    },
+    {
+      "id": "am_adam",
+      "lang": "a",
+      "accent": "US Male",
+      "notes": "Classic American audiobook cadence"
+    },
+    {
+      "id": "am_echo",
+      "lang": "a",
+      "accent": "US Male",
+      "notes": "Smooth, modern podcast host"
+    },
+    {
+      "id": "bf_emma",
+      "lang": "b",
+      "accent": "UK Female",
+      "notes": "Polished RP British narrator"
+    },
+    {
+      "id": "bf_isabella",
+      "lang": "b",
+      "accent": "UK Female",
+      "notes": "Warm literary British storyteller"
+    },
+    {
+      "id": "bf_alice",
+      "lang": "b",
+      "accent": "UK Female",
+      "notes": "Bright, crisp British delivery"
+    },
+    {
+      "id": "bm_george",
+      "lang": "b",
+      "accent": "UK Male",
+      "notes": "Classic authoritative British historian"
+    },
+    {
+      "id": "bm_fable",
+      "lang": "b",
+      "accent": "UK Male",
+      "notes": "Expressive British storyteller"
+    },
+    {
+      "id": "bm_daniel",
+      "lang": "b",
+      "accent": "UK Male",
+      "notes": "Crisp BBC-style analytical voice"
+    },
+    {
+      "id": "bm_lewis",
+      "lang": "b",
+      "accent": "UK Male",
+      "notes": "Measured, deep British gravitas"
+    }
   ]
 }

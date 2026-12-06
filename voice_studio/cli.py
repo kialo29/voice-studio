@@ -16,16 +16,23 @@ from rich.table import Table
 
 from voice_studio.cloud_farm import compute_balanced_shards, dispatch_cloud_render
 from voice_studio.engines.cloner_engine import CLONES_DIR, register_voice_clone
-from voice_studio.engines.kokoro_engine import load_voice_presets
+from voice_studio.engines.kokoro_engine import SAMPLE_RATE, TRAINED_VOICES_DIR, load_voice_presets
 from voice_studio.gdrive_sync import upload_to_gdrive
 from voice_studio.mastering import master_audio_file, slugify_filename
-from voice_studio.normalizer import BookPlan, load_lexicon, normalize_spoken_text, parse_document
+from voice_studio.normalizer import BookPlan, _make_segment, load_lexicon, normalize_spoken_text, parse_document
 from voice_studio.pipeline import (
     VoiceRouter,
     merge_rendered_shards,
     produce_audiobook,
     render_shard_segments,
+    synthesize_segment_audio,
 )
+from voice_studio.trainer.dataset_curator import (
+    HIFI_STUDIO_SPEAKERS,
+    curate_hifi_rest_samples,
+    curate_local_audio_dir,
+)
+from voice_studio.trainer.kokoro_fitter import fit_kokoro_voice_to_studio_clips
 from voice_studio.yt_bridge import sync_yt_studio_project
 
 console = Console()
@@ -34,14 +41,37 @@ console = Console()
 def cmd_voices(_args: argparse.Namespace) -> None:
     catalog = load_voice_presets()
 
-    t1 = Table(title="Studio Blended Voice Presets (presets/voices.json)")
+    t1 = Table(title="Studio Blended & Trained Voice Presets (presets/voices.json)")
     t1.add_column("Preset Name", style="bold cyan")
-    t1.add_column("Blend Formula", style="yellow")
+    t1.add_column("Formula / .pt Pack", style="yellow")
     t1.add_column("Speed", justify="right")
     t1.add_column("Best For")
     for name, meta in catalog.get("presets", {}).items():
         t1.add_row(name, meta["formula"], f"{meta.get('speed', 1.0):.2f}x", meta.get("description", ""))
     console.print(t1)
+
+    trained_pts = sorted(TRAINED_VOICES_DIR.glob("*.pt")) if TRAINED_VOICES_DIR.exists() else []
+    if trained_pts:
+        t_tr = Table(title="Trained Studio .pt Voicepacks (use preset name or --voice trained:<name>)")
+        t_tr.add_column("Voicepack", style="bold bright_green")
+        t_tr.add_column("Reference Studio Narrator")
+        t_tr.add_column("F0 Pitch", justify="right")
+        t_tr.add_column("Speed", justify="right")
+        t_tr.add_column("Manifold Gain", justify="right")
+        for pt in trained_pts:
+            meta_p = pt.with_name(f"{pt.stem}.meta.json")
+            ref_spk, f0_str, spd_str, gain_str = "Custom", "—", "1.00x", "—"
+            if meta_p.exists():
+                m = json.loads(meta_p.read_text(encoding="utf-8"))
+                ref_spk = m.get("reference_speaker", "Custom")
+                spd_str = f"{m.get('calibrated_speed', 1.0):.2f}x"
+                met = m.get("metrics", {})
+                if met.get("fitted_f0_median_hz"):
+                    f0_str = f"{met['fitted_f0_median_hz']} Hz"
+                if met.get("perceptual_distance_reduction_pct") is not None:
+                    gain_str = f"{met['perceptual_distance_reduction_pct']:+.1f}%"
+            t_tr.add_row(f"trained:{pt.stem}", ref_spk, f0_str, spd_str, gain_str)
+        console.print(t_tr)
 
     t2 = Table(title="Featured Kokoro-82M Base Voices (combine any with e.g. bm_george:0.65+bm_fable:0.35)")
     t2.add_column("Voice ID", style="bold green")
@@ -67,30 +97,38 @@ def cmd_speak(args: argparse.Namespace) -> None:
     norm_text = normalize_spoken_text(raw_text, lexicon=lexicon, clean_academic=not args.raw)
 
     router = VoiceRouter()
+    res_timings = []
     try:
-        res = router.synthesize_chunk(
-            norm_text,
-            voice_spec=args.voice,
-            speed=args.speed,
-            use_cache=not args.no_cache,
-            need_timings=bool(args.timestamps_json),
-        )
+        if args.timestamps_json:
+            res = router.synthesize_chunk(
+                norm_text,
+                voice_spec=args.voice,
+                speed=args.speed,
+                use_cache=not args.no_cache,
+                need_timings=True,
+            )
+            pcm, sr = res.audio, res.sample_rate
+            res_timings = res.word_timings
+        else:
+            seg = _make_segment("narrator", norm_text, para_pause_ms=1220)
+            pcm = synthesize_segment_audio(router=router, seg=seg, narrator_voice=args.voice, speed=args.speed)
+            sr = SAMPLE_RATE
     finally:
         router.close()
 
     out_path = Path(args.out).resolve()
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         tmp_wav = Path(tmp.name)
-    sf.write(str(tmp_wav), res.audio, res.sample_rate)
+    sf.write(str(tmp_wav), pcm, sr)
     dur_sec = master_audio_file(tmp_wav, out_path, bitrate="160k", apply_mastering=not args.no_master)
     tmp_wav.unlink(missing_ok=True)
 
     if args.timestamps_json:
-        raw_dur = len(res.audio) / res.sample_rate if len(res.audio) else dur_sec
+        raw_dur = len(pcm) / sr if len(pcm) else dur_sec
         scale = (dur_sec / raw_dur) if raw_dur > 0 else 1.0
         ts_payload = [
             {"text": w.text, "startSec": round(w.startSec * scale, 3), "endSec": round(w.endSec * scale, 3)}
-            for w in res.word_timings
+            for w in res_timings
         ]
         Path(args.timestamps_json).write_text(json.dumps(ts_payload, indent=2) + "\n", encoding="utf-8")
 
@@ -103,8 +141,8 @@ def cmd_speak(args: argparse.Namespace) -> None:
 def cmd_audition(args: argparse.Namespace) -> None:
     sample_text = (
         args.text
-        or "In the autumn of fifteen thirty-six, forty thousand northern rebels halted at the River Don — "
-        "convinced a royal promise was worth more than a march on London."
+        or "In the autumn of 1536, forty thousand northern rebels halted at the River Don — "
+        "convinced a royal promise was worth *more* than a march on London."
     )
     voices = [v.strip() for v in args.voices.split(",") if v.strip()]
     out_dir = Path(args.out_dir).resolve()
@@ -112,15 +150,16 @@ def cmd_audition(args: argparse.Namespace) -> None:
 
     lexicon = load_lexicon()
     norm_text = normalize_spoken_text(sample_text, lexicon=lexicon, clean_academic=False)
+    seg = _make_segment("narrator", norm_text, para_pause_ms=1220)
     router = VoiceRouter()
     results = []
     try:
         for v in voices:
-            res = router.synthesize_chunk(norm_text, voice_spec=v, use_cache=True)
+            pcm = synthesize_segment_audio(router=router, seg=seg, narrator_voice=v)
             safe_v = slugify_filename(v)
             raw_wav = out_dir / f"_tmp_{safe_v}.wav"
             out_mp3 = out_dir / f"audition_{safe_v}.mp3"
-            sf.write(str(raw_wav), res.audio, res.sample_rate)
+            sf.write(str(raw_wav), pcm, SAMPLE_RATE)
             dur = master_audio_file(raw_wav, out_mp3, bitrate="160k", apply_mastering=True)
             raw_wav.unlink(missing_ok=True)
             results.append({"voice": v, "file": str(out_mp3), "duration_sec": round(dur, 2)})
@@ -264,6 +303,93 @@ def cmd_yt_sync(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_train_kokoro(args: argparse.Namespace) -> None:
+    if args.list_speakers:
+        t = Table(title="Curated 44.1 kHz Studio Audiobook Narrators (MikhailT/hifi-tts)")
+        t.add_column("Speaker Key", style="bold cyan")
+        t.add_column("ID", justify="right")
+        t.add_column("Name", style="bold")
+        t.add_column("Accent / Gender")
+        t.add_column("Mode")
+        t.add_column("Notes")
+        for k, meta in HIFI_STUDIO_SPEAKERS.items():
+            mode = "CPU + Colab GPU" if meta["config"] == "clean" else "Colab GPU Stream"
+            t.add_row(k, meta["speaker_id"], meta["name"], meta["accent"], mode, meta["notes"])
+        console.print(t)
+        return
+
+    if not args.name:
+        raise SystemExit("Error: --name <voice-name> is required when training a .pt voicepack.")
+
+    if args.audio_dir:
+        console.print(f"[bold cyan]1/2 Curating local studio recordings from[/] {args.audio_dir} ...")
+        clips = curate_local_audio_dir(
+            audio_dir=Path(args.audio_dir),
+            speaker_name=args.name,
+            lang=args.lang or "a",
+            max_clips=args.clips,
+        )
+    else:
+        spk = args.hifi_speaker or "phil_benson_uk"
+        console.print(
+            f"[bold cyan]1/2 Fetching & quality-filtering 44.1 kHz HiFi-TTS studio takes for[/] [bold]{spk}[/] ..."
+        )
+        clips = curate_hifi_rest_samples(speaker=spk, max_clips=args.clips)
+
+    if not clips:
+        raise SystemExit("No studio clips passed the acoustic quality filter (SNR >= 20dB, 3-14s).")
+
+    avg_snr = sum(c.snr_db for c in clips) / len(clips)
+    console.print(
+        f"  [green]✓ Curated {len(clips)} studio utterances[/] "
+        f"(mean SNR {avg_snr:.1f} dB, speaker: {clips[0].speaker_name})"
+    )
+    console.print(
+        f"[bold cyan]2/2 Fitting decoupled Timbre + Prosody SVD manifold (.pt tensor)[/] "
+        f"({args.steps} CPU evals) ..."
+    )
+    summary = fit_kokoro_voice_to_studio_clips(
+        voice_name=args.name,
+        clips=clips,
+        lang=args.lang,
+        gender_hint=args.gender,
+        optimization_steps=args.steps,
+        register_preset=not args.no_register,
+    )
+    met = summary["metrics"]
+    console.print(
+        f"\n[bold green]✓ Trained Kokoro Voicepack Saved![/] → [bold]{summary['pt_path']}[/]\n"
+        f"  • Reference Narrator : {summary['reference_speaker']} ({summary['clips_used']} paired studio clips)\n"
+        f"  • Pitch Calibration  : Human {met['human_f0_median_hz']} Hz → Trained {met['fitted_f0_median_hz']} Hz "
+        f"(IQR {met['fitted_f0_iqr_semitones']} st)\n"
+        f"  • Calibrated Cadence : {summary['calibrated_speed']:.2f}x\n"
+        f"  • Manifold Fit Gain  : [bold bright_green]{met['perceptual_distance_reduction_pct']:+.1f}%[/] closer "
+        f"than best single voice ({met['baseline_best_single_voice']})\n"
+        f"  • Ready to use via   : [cyan]voice-studio audiobook book.epub --voice {args.name}[/]"
+    )
+
+    if args.audition_out:
+        sample_txt = (
+            args.audition_text
+            or "In the quiet warmth of a winter evening, nothing rivals a human voice that knows "
+            "precisely *where* to breathe — and when to let a thought settle."
+        )
+        ns = argparse.Namespace(
+            text=sample_txt,
+            input_file=None,
+            voice=args.name if not args.no_register else f"trained:{args.name}",
+            speed=None,
+            out=args.audition_out,
+            raw=False,
+            no_cache=True,
+            no_master=False,
+            timestamps_json=None,
+            gdrive=args.gdrive,
+            gdrive_folder="Voice Studio Audiobooks",
+        )
+        cmd_speak(ns)
+
+
 def cmd_shard_plan(args: argparse.Namespace) -> None:
     plan = BookPlan.from_dict(json.loads(Path(args.plan).read_text(encoding="utf-8")))
     shards = compute_balanced_shards(plan, max_shards=args.max_shards)
@@ -310,20 +436,43 @@ def cmd_shard_merge(args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="voice-studio",
-        description="Zero-subscription AI Voice & Audiobook Studio (Kokoro-82M Mixer + CPU Voice Cloner + M4B + Cloud Farm)",
+        description="Zero-subscription AI Voice & Audiobook Studio (Kokoro-82M Mixer + Studio Trainer + CPU Cloner + M4B + Cloud Farm)",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
     # voices
-    p_voices = sub.add_parser("voices", help="List curated blended presets, base Kokoro voices, and saved clones")
+    p_voices = sub.add_parser("voices", help="List curated presets, studio-trained .pt packs, base voices, and clones")
     p_voices.set_defaults(func=cmd_voices)
+
+    # train-kokoro
+    p_trk = sub.add_parser(
+        "train-kokoro",
+        help="Train a custom (510, 1, 256) .pt Kokoro voicepack on CPU from real studio audiobook narrators",
+    )
+    p_trk.add_argument("--name", default=None, help="Output preset/voicepack name (e.g. 'studio-british-phil')")
+    p_trk.add_argument(
+        "--hifi-speaker",
+        default="phil_benson_uk",
+        help="Curated HiFi-TTS studio speaker key (phil_benson_uk, john_van_stan_us, cori_samuel_warm)",
+    )
+    p_trk.add_argument("--audio-dir", default=None, help="Optional path to custom local WAV+transcript directory")
+    p_trk.add_argument("--list-speakers", action="store_true", help="List built-in 44.1 kHz HiFi-TTS studio narrators")
+    p_trk.add_argument("--clips", type=int, default=6, help="Number of studio reference clips to curate (default 6)")
+    p_trk.add_argument("--steps", type=int, default=24, help="Manifold optimization evaluations on CPU (default 24)")
+    p_trk.add_argument("--lang", default=None, help="Optional language override ('a' US English, 'b' UK English)")
+    p_trk.add_argument("--gender", default=None, help="Optional gender hint ('male' or 'female')")
+    p_trk.add_argument("--no-register", action="store_true", help="Do not add trained voice to presets/voices.json")
+    p_trk.add_argument("--audition-out", default=None, help="Optional MP3 path to synthesize an immediate sample")
+    p_trk.add_argument("--audition-text", default=None, help="Optional custom text for --audition-out")
+    p_trk.add_argument("--gdrive", action="store_true", help="Upload --audition-out MP3 to Google Drive")
+    p_trk.set_defaults(func=cmd_train_kokoro)
 
     # speak
     p_speak = sub.add_parser("speak", help="Synthesize text or a file into mastered audio (+ optional word timestamps)")
     grp = p_speak.add_mutually_exclusive_group(required=True)
     grp.add_argument("-t", "--text", help="Inline text to synthesize")
     grp.add_argument("-i", "--input-file", help="Path to text/markdown file")
-    p_speak.add_argument("-v", "--voice", default="oxford-narrator", help="Preset, blend formula, base ID, or clone:<name>")
+    p_speak.add_argument("-v", "--voice", default="oxford-narrator", help="Preset, trained:<name>, blend, or clone:<name>")
     p_speak.add_argument("--speed", type=float, default=None, help="Optional speaking speed override (e.g. 0.95)")
     p_speak.add_argument("-o", "--out", default="output/speech.mp3", help="Output audio path (.mp3, .wav, .m4a)")
     p_speak.add_argument("--timestamps-json", default=None, help="Optional path to save exact word-level timestamps JSON")

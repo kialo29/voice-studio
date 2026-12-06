@@ -301,43 +301,53 @@ def disambiguate_heteronyms(sentence: str, british: bool = True) -> str:
         stashed.append(m.group(0))
         return f"__VSPROT{len(stashed) - 1}__"
 
+    def _sub_protect(pattern: str, repl, text_in: str, flags: int = 0) -> str:
+        updated = re.sub(pattern, repl, text_in, flags=flags)
+        return re.sub(r"\[[^\]]+\]\([^)]+\)", _save_link, updated)
+
     s = re.sub(r"\[[^\]]+\]\([^)]+\)", _save_link, sentence)
 
     # 1. `read`: present/infinitive /ɹˈiːd/ vs past/participle /ɹˈɛd/
-    # Auxiliary/participle triggers -> /ɹˈɛd/
-    s = re.sub(
+    s = _sub_protect(
         r"\b(have|has|had|having|was|were|been|being|widely|well|little|rarely)\s+(?:also\s+|never\s+|ever\s+|already\s+)?(read)\b",
         lambda m: m.group(0)[:-4] + "[read](/ɹˈɛd/)",
         s,
         flags=re.IGNORECASE,
     )
-    # Modal/infinitive triggers -> /ɹˈiːd/
-    s = re.sub(
-        r"\b(to|will|would|can|could|may|might|must|shall|should|do|does|did)\s+(?:not\s+|never\s+|also\s+)?(read)\b",
+    s = _sub_protect(
+        r"\b(to|will|would|can|could|may|might|must|shall|should|do|does|did|let)\s+(?:not\s+|never\s+|also\s+|[A-Za-z]+\s+)?(read)\b",
         lambda m: m.group(0)[:-4] + "[read](/ɹˈiːd/)",
         s,
         flags=re.IGNORECASE,
     )
-    # Remaining bare `read`: check if sentence is anchored in past historical narrative without present verbs
+    s = _sub_protect(
+        r"\b(he|she|it|everyone|someone|anyone|nobody|one|(?!I\b|We\b|You\b|They\b|When\b|If\b|As\b|Though\b|While\b|Where\b|Yet\b|And\b|But\b|Nor\b|Or\b)[A-Z][a-z]{2,})\s+(?:__VSPROT\d+__\s+|[a-z]+ly\s+|never\s+|often\s+|already\s+|also\s+)?(read)\b",
+        lambda m: m.group(0)[:-4] + "[read](/ɹˈɛd/)",
+        s,
+    )
     if re.search(r"\bread\b", s):
         has_present_anchor = bool(
             re.search(r"\b(is|are|emerges|shows|reveals|proves|demonstrates|means|today|now|when we|if we|if you)\b", s, flags=re.IGNORECASE)
         )
         has_past_anchor = bool(
-            re.search(r"\b(yesterday|aloud|once|in\s+1\d{3}|in\s+\d{3}\s+B\.?C)\b", s, flags=re.IGNORECASE)
+            re.search(
+                r"\b(yesterday|aloud|once|twice|thrice|before\s+\w+ing|after\s+\w+ing|in\s+1\d{3}|in\s+\d{3}\s+B\.?C)\b",
+                s,
+                flags=re.IGNORECASE,
+            )
             or re.search(r"\b\w+ed\b", s)
         )
         target_ipa = "/ɹˈɛd/" if (has_past_anchor and not has_present_anchor) else "/ɹˈiːd/"
-        s = re.sub(r"\bread\b", f"[read]({target_ipa})", s)
+        s = _sub_protect(r"\bread\b", f"[read]({target_ipa})", s)
 
     # 2. `lead`: chemical metal /lˈɛd/ vs verb/leader /lˈiːd/
-    s = re.sub(
+    s = _sub_protect(
         r"\b(lead)\s+(isotopes?|ores?|mines?|mining|pipes?|weights?|shot|bullets?|roofs?|sheeting|glaze|poisoning|smelting|ingots?|seals?|tablets?|coffins?)\b",
         r"[lead](/lˈɛd/) \2",
         s,
         flags=re.IGNORECASE,
     )
-    s = re.sub(
+    s = _sub_protect(
         r"\b(molten|heavy|pure|white|red|metallic|roman|copper\s+and|tin\s+and|silver\s+and)\s+(lead)\b",
         r"\1 [lead](/lˈɛd/)",
         s,
@@ -345,17 +355,17 @@ def disambiguate_heteronyms(sentence: str, british: bool = True) -> str:
     )
 
     # 3. `rebel`: verb /ɹɪbˈɛl/ vs noun/adj /ɹˈɛbᵊl/
-    s = re.sub(
+    s = _sub_protect(
         r"\b(to|will|would|did|might|dare|who|they)\s+(rebel)\b",
         r"\1 [rebel](#VERB#)",
         s,
         flags=re.IGNORECASE,
     )
-    s = re.sub(r"\b(rebel)\s+(against)\b", r"[rebel](#VERB#) \2", s, flags=re.IGNORECASE)
+    s = _sub_protect(r"\b(rebel)\s+(against)\b", r"[rebel](#VERB#) \2", s, flags=re.IGNORECASE)
 
     # 4. `wound`: injury /wˈuːnd/ vs coiled /wˈWnd/
-    s = re.sub(r"\b(wound)\s+(up|around|tightly|back|down)\b", r"[wound](/wˈWnd/) \2", s, flags=re.IGNORECASE)
-    s = re.sub(
+    s = _sub_protect(r"\b(wound)\s+(up|around|tightly|back|down)\b", r"[wound](/wˈWnd/) \2", s, flags=re.IGNORECASE)
+    s = _sub_protect(
         r"\b(a|an|the|his|her|their|mortal|deep|open|flesh|fatal|fresh)\s+(wound)\b",
         r"\1 [wound](/wˈuːnd/)",
         s,
@@ -364,7 +374,7 @@ def disambiguate_heteronyms(sentence: str, british: bool = True) -> str:
 
     # 5. `minute`: tiny /mInˈjuːt/ (GB) or /mInˈuːt/ (US) vs 60-second /mˈɪnɪt/
     minute_adj_ipa = "/mInˈjuːt/" if british else "/mInˈuːt/"
-    s = re.sub(
+    s = _sub_protect(
         r"\b(minute)\s+(details?|fractions?|amounts?|differences?|quantities|changes?|particles?|traces?|variations?)\b",
         rf"[minute]({minute_adj_ipa}) \2",
         s,
@@ -373,22 +383,22 @@ def disambiguate_heteronyms(sentence: str, british: bool = True) -> str:
 
     # 6. `tear` / `tears`: rip vs weeping
     tear_verb_ipa = "/tˈɛː/" if british else "/tˈɛɹ/"
-    s = re.sub(
+    s = _sub_protect(
         r"\b(tear)\s+(down|apart|up|through|open|away)\b",
         rf"[tear]({tear_verb_ipa}) \2",
         s,
         flags=re.IGNORECASE,
     )
-    s = re.sub(r"\bwear\s+and\s+tear\b", f"wear and [tear]({tear_verb_ipa})", s, flags=re.IGNORECASE)
+    s = _sub_protect(r"\bwear\s+and\s+tear\b", f"wear and [tear]({tear_verb_ipa})", s, flags=re.IGNORECASE)
 
     # 7. `bow`: weapon /bˈQ/ (GB) / /bˈO/ (US) vs bend /bˈW/
     bow_weapon_ipa = "/bˈQ/" if british else "/bˈO/"
-    s = re.sub(r"\b(bow)\s+and\s+(arrows?)\b", rf"[bow]({bow_weapon_ipa}) and \2", s, flags=re.IGNORECASE)
-    s = re.sub(r"\b(composite|drawn|archer's|hunting)\s+(bow)\b", rf"\1 [bow]({bow_weapon_ipa})", s, flags=re.IGNORECASE)
-    s = re.sub(r"\b(bow)\s+(down|before|to)\b", r"[bow](/bˈW/) \2", s, flags=re.IGNORECASE)
+    s = _sub_protect(r"\b(bow)\s+and\s+(arrows?)\b", rf"[bow]({bow_weapon_ipa}) and \2", s, flags=re.IGNORECASE)
+    s = _sub_protect(r"\b(composite|drawn|archer's|hunting)\s+(bow)\b", rf"\1 [bow]({bow_weapon_ipa})", s, flags=re.IGNORECASE)
+    s = _sub_protect(r"\b(bow)\s+(down|before|to)\b", r"[bow](/bˈW/) \2", s, flags=re.IGNORECASE)
 
     # 8. `-ate` adjective/noun vs verb (`moderate`, `separate`, `deliberate`, `intimate`, `articulate`, `legitimate`)
-    s = re.sub(
+    s = _sub_protect(
         r"\b(a|an|the|as|very|more|most|quite)\s+(moderate|separate|deliberate|intimate|articulate|legitimate|elaborate|appropriate)\b",
         r"\1 [\2](#ADJ#)",
         s,

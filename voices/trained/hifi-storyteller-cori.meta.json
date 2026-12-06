@@ -1,0 +1,79 @@
+{
+  "voice_name": "hifi-storyteller-cori",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/hifi-storyteller-cori.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "b",
+  "calibrated_speed": 0.916,
+  "reference_speaker": "Cori Samuel",
+  "clips_used": 5,
+  "optimization_evals": 12,
+  "metrics": {
+    "baseline_best_single_voice": "af_bella",
+    "baseline_single_loss": 0.5522,
+    "decoupled_warmstart_loss": 0.3377,
+    "final_manifold_loss": 0.3296,
+    "timbre_loss": 0.3204,
+    "prosody_loss": 0.3373,
+    "perceptual_distance_reduction_pct": 40.32,
+    "human_f0_median_hz": 212.5,
+    "fitted_f0_median_hz": 199.2,
+    "human_f0_iqr_semitones": 3.14,
+    "fitted_f0_iqr_semitones": 3.33,
+    "human_chest_warmth_db": -4.66,
+    "fitted_chest_warmth_db": -3.85
+  },
+  "initial_donors": {
+    "timbre": {
+      "bf_lily": 0.425,
+      "af_heart": 0.312,
+      "af_jessica": 0.263
+    },
+    "prosody": {
+      "af_bella": 0.421,
+      "bf_isabella": 0.361,
+      "bf_emma": 0.218
+    }
+  },
+  "manifold_neighbors": {
+    "nearest_timbre": [
+      {
+        "voice": "bf_lily",
+        "l2_dist": 22.435
+      },
+      {
+        "voice": "af_jessica",
+        "l2_dist": 22.83
+      },
+      {
+        "voice": "af_river",
+        "l2_dist": 29.662
+      },
+      {
+        "voice": "bf_alice",
+        "l2_dist": 31.693
+      }
+    ],
+    "nearest_prosody": [
+      {
+        "voice": "bf_isabella",
+        "l2_dist": 17.824
+      },
+      {
+        "voice": "af_bella",
+        "l2_dist": 19.857
+      },
+      {
+        "voice": "bf_emma",
+        "l2_dist": 19.915
+      },
+      {
+        "voice": "af_heart",
+        "l2_dist": 25.218
+      }
+    ]
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "voice_name": "hifi-american-john",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/hifi-american-john.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "a",
+  "calibrated_speed": 1.063,
+  "reference_speaker": "John Van Stan",
+  "clips_used": 5,
+  "optimization_evals": 12,
+  "metrics": {
+    "baseline_best_single_voice": "am_adam",
+    "baseline_single_loss": 0.5185,
+    "decoupled_warmstart_loss": 0.5533,
+    "final_manifold_loss": 0.4615,
+    "timbre_loss": 0.4873,
+    "prosody_loss": 0.4248,
+    "perceptual_distance_reduction_pct": 10.99,
+    "human_f0_median_hz": 140.3,
+    "fitted_f0_median_hz": 128.5,
+    "human_f0_iqr_semitones": 5.63,
+    "fitted_f0_iqr_semitones": 3.92,
+    "human_chest_warmth_db": -5.66,
+    "fitted_chest_warmth_db": -3.99
+  },
+  "initial_donors": {
+    "timbre": {
+      "am_onyx": 0.336,
+      "bm_lewis": 0.333,
+      "am_fenrir": 0.331
+    },
+    "prosody": {
+      "am_adam": 0.668,
+      "bm_daniel": 0.219,
+      "am_eric": 0.113
+    }
+  },
+  "manifold_neighbors": {
+    "nearest_timbre": [
+      {
+        "voice": "bm_lewis",
+        "l2_dist": 27.067
+      },
+      {
+        "voice": "am_fenrir",
+        "l2_dist": 27.321
+      },
+      {
+        "voice": "am_adam",
+        "l2_dist": 27.574
+      },
+      {
+        "voice": "af_heart",
+        "l2_dist": 30.242
+      }
+    ],
+    "nearest_prosody": [
+      {
+        "voice": "am_adam",
+        "l2_dist": 12.071
+      },
+      {
+        "voice": "bm_daniel",
+        "l2_dist": 26.378
+      },
+      {
+        "voice": "am_liam",
+        "l2_dist": 28.46
+      },
+      {
+        "voice": "bm_george",
+        "l2_dist": 30.611
+      }
+    ]
+  }
+}

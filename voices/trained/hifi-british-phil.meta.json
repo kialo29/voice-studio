@@ -1,0 +1,79 @@
+{
+  "voice_name": "hifi-british-phil",
+  "pt_path": "/home/antigravity/kialo29/voice-studio/voices/trained/hifi-british-phil.pt",
+  "tensor_shape": [
+    510,
+    1,
+    256
+  ],
+  "lang": "b",
+  "calibrated_speed": 0.887,
+  "reference_speaker": "Phil Benson",
+  "clips_used": 6,
+  "optimization_evals": 20,
+  "metrics": {
+    "baseline_best_single_voice": "bm_lewis",
+    "baseline_single_loss": 0.5574,
+    "decoupled_warmstart_loss": 0.4212,
+    "final_manifold_loss": 0.3943,
+    "timbre_loss": 0.5028,
+    "prosody_loss": 0.2522,
+    "perceptual_distance_reduction_pct": 29.26,
+    "human_f0_median_hz": 126.6,
+    "fitted_f0_median_hz": 131.6,
+    "human_f0_iqr_semitones": 4.28,
+    "fitted_f0_iqr_semitones": 4.97,
+    "human_chest_warmth_db": -3.73,
+    "fitted_chest_warmth_db": -3.57
+  },
+  "initial_donors": {
+    "timbre": {
+      "am_liam": 0.384,
+      "bm_lewis": 0.383,
+      "am_adam": 0.233
+    },
+    "prosody": {
+      "am_michael": 0.411,
+      "bm_fable": 0.314,
+      "am_adam": 0.275
+    }
+  },
+  "manifold_neighbors": {
+    "nearest_timbre": [
+      {
+        "voice": "am_adam",
+        "l2_dist": 25.898
+      },
+      {
+        "voice": "bm_lewis",
+        "l2_dist": 29.307
+      },
+      {
+        "voice": "af_heart",
+        "l2_dist": 30.645
+      },
+      {
+        "voice": "bf_emma",
+        "l2_dist": 32.338
+      }
+    ],
+    "nearest_prosody": [
+      {
+        "voice": "am_michael",
+        "l2_dist": 20.125
+      },
+      {
+        "voice": "am_adam",
+        "l2_dist": 25.681
+      },
+      {
+        "voice": "am_echo",
+        "l2_dist": 29.369
+      },
+      {
+        "voice": "af_nova",
+        "l2_dist": 31.902
+      }
+    ]
+  }
+}
