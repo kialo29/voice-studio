@@ -72,14 +72,15 @@ MONARCH_NAMES = (
 
 @dataclass
 class Segment:
-    """A logical spoken block within a chapter with sentence-level prosody & breath pauses."""
+    """A logical spoken block within a chapter with breath-group pauses & tempo rubato."""
 
     role: str  # "heading" | "subheading" | "narrator" | "quote" | "custom"
     text: str
     chunks: List[str] = field(default_factory=list)
     chunk_pauses_ms: List[int] = field(default_factory=list)
+    chunk_speeds_mult: List[float] = field(default_factory=list)
     voice_override: Optional[str] = None
-    pause_after_ms: int = 680
+    pause_after_ms: int = 1220
 
 
 @dataclass
@@ -319,7 +320,6 @@ def _make_segment(
     max_chunk_chars: int = 420,
     voice_override: Optional[str] = None,
 ) -> Segment:
-    # Ensure headings end with terminal punctuation so Kokoro gives natural falling finality instead of rising list pitch!
     if role in ("heading", "subheading") and norm_text and norm_text[-1] not in ".!?":
         norm_text = norm_text + "."
 
@@ -327,12 +327,14 @@ def _make_segment(
         norm_text,
         para_pause_ms=para_pause_ms,
         max_sentence_chars=max_chunk_chars,
+        role=role,
     )
     return Segment(
         role=role,
         text=norm_text,
         chunks=[p.text for p in phrased],
         chunk_pauses_ms=[p.pause_after_ms for p in phrased],
+        chunk_speeds_mult=[p.speed_mult for p in phrased],
         voice_override=voice_override,
         pause_after_ms=phrased[-1].pause_after_ms if phrased else para_pause_ms,
     )
@@ -383,7 +385,7 @@ def _parse_markdown_or_txt(
             current_chapter = Chapter(index=1, title=book_title)
             chapters.append(current_chapter)
 
-        pause_ms = 740 if para_role in ("quote", "custom") else 680
+        pause_ms = 1300 if para_role in ("quote", "custom") else 1220
         current_chapter.segments.append(
             _make_segment(
                 role=para_role,
@@ -428,25 +430,25 @@ def _parse_markdown_or_txt(
                 current_chapter = Chapter(index=len(chapters) + 1, title=title_display)
                 chapters.append(current_chapter)
                 current_chapter.segments.append(
-                    _make_segment("heading", clean_heading, para_pause_ms=1100, max_chunk_chars=max_chunk_chars)
+                    _make_segment("heading", clean_heading, para_pause_ms=1320, max_chunk_chars=max_chunk_chars)
                 )
             elif level == 2 and split_on_h2:
                 if current_chapter and len(current_chapter.segments) == 1 and current_chapter.segments[0].role == "heading":
                     current_chapter.segments.append(
-                        _make_segment("subheading", clean_heading, para_pause_ms=900, max_chunk_chars=max_chunk_chars)
+                        _make_segment("subheading", clean_heading, para_pause_ms=1050, max_chunk_chars=max_chunk_chars)
                     )
                 else:
                     current_chapter = Chapter(index=len(chapters) + 1, title=title_display)
                     chapters.append(current_chapter)
                     current_chapter.segments.append(
-                        _make_segment("heading", clean_heading, para_pause_ms=1050, max_chunk_chars=max_chunk_chars)
+                        _make_segment("heading", clean_heading, para_pause_ms=1280, max_chunk_chars=max_chunk_chars)
                     )
             else:
                 if current_chapter is None:
                     current_chapter = Chapter(index=1, title=book_title)
                     chapters.append(current_chapter)
                 current_chapter.segments.append(
-                    _make_segment("subheading", clean_heading, para_pause_ms=850, max_chunk_chars=max_chunk_chars)
+                    _make_segment("subheading", clean_heading, para_pause_ms=1050, max_chunk_chars=max_chunk_chars)
                 )
             continue
 

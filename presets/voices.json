@@ -4,8 +4,8 @@
       "engine": "kokoro",
       "formula": "bm_george:0.65+bm_fable:0.35",
       "lang": "b",
-      "speed": 0.95,
-      "description": "Rich, measured British documentary & history monograph narrator (ideal main book voice)"
+      "speed": 0.93,
+      "description": "Rich, measured British documentary & history monograph narrator (~148 WPM human Audible cadence)"
     },
     "archival-chronicler": {
       "engine": "kokoro",
@@ -18,42 +18,42 @@
       "engine": "kokoro",
       "formula": "af_heart:0.70+af_bella:0.30",
       "lang": "a",
-      "speed": 0.94,
+      "speed": 0.92,
       "description": "Warm, intimate American female narrator for fiction & narrative non-fiction"
     },
     "atlantic-essayist": {
       "engine": "kokoro",
       "formula": "am_michael:0.55+bm_daniel:0.45",
       "lang": "a",
-      "speed": 1.02,
+      "speed": 1.00,
       "description": "Crisp mid-Atlantic male explainer voice (ideal drop-in replacement for yt-studio videos)"
     },
     "bbc-presenter": {
       "engine": "kokoro",
       "formula": "bf_emma:0.70+bf_isabella:0.30",
       "lang": "b",
-      "speed": 0.96,
+      "speed": 0.94,
       "description": "Clear, articulate British female presenter & essayist"
     },
     "calm-scholar": {
       "engine": "kokoro",
       "formula": "bm_daniel:0.60+bm_george:0.40",
       "lang": "b",
-      "speed": 0.93,
+      "speed": 0.92,
       "description": "Calm, analytical British academic voice for dense technical or exam revision chapters"
     },
     "dramatic-bard": {
       "engine": "kokoro",
       "formula": "bm_fable:0.75+am_fenrir:0.25",
       "lang": "b",
-      "speed": 0.92,
+      "speed": 0.91,
       "description": "Expressive theatrical voice for epic narratives, ancient texts, and dramatic dialogue"
     },
     "american-anchor": {
       "engine": "kokoro",
       "formula": "am_adam:0.50+am_michael:0.50",
       "lang": "a",
-      "speed": 1.00,
+      "speed": 0.96,
       "description": "Authoritative American non-fiction & business audiobook narrator"
     }
   },

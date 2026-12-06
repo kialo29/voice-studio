@@ -95,16 +95,19 @@ def synthesize_segment_audio(
     speed: Optional[float] = None,
 ) -> np.ndarray:
     """
-    Synthesizes all intact sentences in `seg` and joins intra-paragraph sentences with
-    exact linguistically-planned human breath pauses (leaving the post-paragraph pause to chapter assembly).
+    Synthesizes all breath groups in `seg` with human tempo rubato and joins intra-paragraph
+    clauses/sentences with empirically calibrated human pauses.
     """
     chosen_voice = select_segment_voice(seg, narrator_voice, quote_voice=quote_voice, heading_voice=heading_voice)
+    _, _, _, base_speed = resolve_voice_spec(chosen_voice, override_speed=speed)
     parts: List[np.ndarray] = []
     chunks = seg.chunks or [seg.text]
-    pauses = seg.chunk_pauses_ms if len(seg.chunk_pauses_ms) == len(chunks) else [380] * len(chunks)
+    pauses = seg.chunk_pauses_ms if len(seg.chunk_pauses_ms) == len(chunks) else [740] * len(chunks)
+    mults = seg.chunk_speeds_mult if len(seg.chunk_speeds_mult) == len(chunks) else [1.0] * len(chunks)
 
     for i, chunk_txt in enumerate(chunks):
-        res = router.synthesize_chunk(chunk_txt, voice_spec=chosen_voice, speed=speed, use_cache=True)
+        chunk_speed = round(base_speed * float(mults[i]), 3)
+        res = router.synthesize_chunk(chunk_txt, voice_spec=chosen_voice, speed=chunk_speed, use_cache=True)
         parts.append(res.audio)
         if i < len(chunks) - 1:
             parts.append(silence_samples(pauses[i]))

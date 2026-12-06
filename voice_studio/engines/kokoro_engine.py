@@ -20,7 +20,12 @@ import torch
 from kokoro import KPipeline
 
 from voice_studio.linguistics import patch_misaki_lexicon
-from voice_studio.mastering import tame_internal_pauses, trim_utterance_edges
+from voice_studio.mastering import (
+    PUNCT_CHARS,
+    remove_unpunctuated_phantom_pauses,
+    tame_internal_pauses,
+    trim_utterance_edges,
+)
 
 SAMPLE_RATE = 24000
 MIN_NARRATIVE_STYLE_IDX = 75
@@ -157,6 +162,7 @@ class KokoroEngine:
         clause_text: str,
         voice_tensor: torch.FloatTensor,
         eff_speed: float,
+        excise_phantom_gaps: bool = True,
     ) -> Tuple[List[np.ndarray], List[WordTiming]]:
         audio_parts: List[np.ndarray] = []
         raw_timings: List[WordTiming] = []
@@ -176,6 +182,26 @@ class KokoroEngine:
                 if output.pred_dur is not None:
                     KPipeline.join_timestamps(tks, output.pred_dur)
                 seg_np = output.audio.detach().cpu().numpy().astype(np.float32)
+
+                if excise_phantom_gaps and len(tks) > 1:
+                    unpunct: List[Tuple[float, float]] = []
+                    for i_tk in range(len(tks) - 1):
+                        cur_tk, nxt_tk = tks[i_tk], tks[i_tk + 1]
+                        if cur_tk.start_ts is None or cur_tk.end_ts is None:
+                            continue
+                        has_p = (
+                            any(c in PUNCT_CHARS for c in (cur_tk.phonemes or ""))
+                            or any(c in PUNCT_CHARS for c in (nxt_tk.phonemes or ""))
+                            or any(c in PUNCT_CHARS for c in (cur_tk.text or ""))
+                            or any(c in PUNCT_CHARS for c in (nxt_tk.text or ""))
+                        )
+                        if not has_p:
+                            unpunct.append((float(cur_tk.start_ts), float(cur_tk.end_ts)))
+                    if unpunct:
+                        seg_np = remove_unpunctuated_phantom_pauses(
+                            seg_np, unpunctuated_boundaries_sec=unpunct, sample_rate=SAMPLE_RATE
+                        )
+
                 audio_parts.append(seg_np)
                 for tok in tks:
                     if tok.text and tok.start_ts is not None and tok.end_ts is not None:
@@ -211,7 +237,7 @@ class KokoroEngine:
 
         mode_tag = "timed" if need_timings else "flow"
         cache_key = hashlib.sha256(
-            f"kokoro-v2|{mode_tag}|{formula}|{lang_code}|{eff_speed:.3f}|{text}".encode("utf-8")
+            f"kokoro-v3|{mode_tag}|{formula}|{lang_code}|{eff_speed:.3f}|{text}".encode("utf-8")
         ).hexdigest()[:24]
         wav_cache = self.cache_dir / f"{cache_key}.wav"
         ts_cache = self.cache_dir / f"{cache_key}.words.json"
@@ -227,7 +253,9 @@ class KokoroEngine:
         pipe = self._get_pipeline(lang_code)
         voice_tensor = self.build_voice_tensor(formula, lang_code=lang_code)
 
-        audio_parts, raw_timings = self._infer_clause(pipe, text, voice_tensor, eff_speed)
+        audio_parts, raw_timings = self._infer_clause(
+            pipe, text, voice_tensor, eff_speed, excise_phantom_gaps=(not need_timings)
+        )
         full_audio = (
             np.concatenate(audio_parts)
             if audio_parts

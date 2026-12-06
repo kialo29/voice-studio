@@ -98,6 +98,93 @@ def trim_utterance_edges(
     return trimmed, start_idx / float(sample_rate)
 
 
+PUNCT_CHARS = frozenset(",;:—.?!…\"”’)")
+
+
+def remove_unpunctuated_phantom_pauses(
+    audio: np.ndarray,
+    unpunctuated_boundaries_sec: List[Tuple[float, float]],
+    sample_rate: int = SAMPLE_RATE,
+    threshold_db: float = -41.0,
+    max_unpunct_gap_ms: int = 55,
+) -> np.ndarray:
+    """
+    Surgically eliminates neural TTS 'phantom pauses' (>65ms silent gaps inserted mid-phrase
+    between two words that have ZERO punctuation between them, e.g. 'executions | per' or
+    'overturns | that legend'), while leaving 100% of genuine comma/clause pauses untouched!
+    """
+    if len(audio) == 0 or not unpunctuated_boundaries_sec:
+        return audio
+
+    win = max(48, int(sample_rate * 0.008))
+    thresh = float(10.0 ** (threshold_db / 20.0))
+    env = np.sqrt(np.convolve(audio * audio, np.ones(win, dtype=np.float32) / float(win), mode="same"))
+
+    max_keep = int(sample_rate * (max_unpunct_gap_ms / 1000.0))
+    xfade = int(sample_rate * 0.008)  # 8ms smooth cosine crossfade
+
+    # Collect non-overlapping sample intervals [cut_left, cut_right] to excise
+    cuts: List[Tuple[int, int]] = []
+    n = len(audio)
+
+    for w_start_sec, w_end_sec in unpunctuated_boundaries_sec:
+        # Search in the tail of word A + space before word B
+        s_idx = max(win, int((w_end_sec - 0.36) * sample_rate))
+        e_idx = min(n - win, int((w_end_sec + 0.06) * sample_rate))
+        if e_idx <= s_idx + max_keep + 2 * xfade:
+            continue
+        # Never cut earlier than halfway through word A
+        min_safe = max(win, int(((w_start_sec + w_end_sec) * 0.5) * sample_rate))
+        s_idx = max(s_idx, min_safe)
+        if e_idx <= s_idx + max_keep + 2 * xfade:
+            continue
+
+        sub_silent = env[s_idx:e_idx] <= thresh
+        # Find longest silent run inside [s_idx, e_idx]
+        best_len = 0
+        best_run = None
+        idx = 0
+        sub_n = len(sub_silent)
+        while idx < sub_n:
+            if not sub_silent[idx]:
+                idx += 1
+                continue
+            r0 = idx
+            while idx < sub_n and sub_silent[idx]:
+                idx += 1
+            r1 = idx
+            if (r1 - r0) > best_len:
+                best_len = r1 - r0
+                best_run = (s_idx + r0, s_idx + r1)
+
+        if best_run and best_len > (max_keep + 2 * xfade):
+            r_start, r_end = best_run
+            if not cuts or r_start > cuts[-1][1] + win:
+                cuts.append((r_start, r_end))
+
+    if not cuts:
+        return audio
+
+    pieces: List[np.ndarray] = []
+    cursor = 0
+    keep_half = max_keep // 2
+    fade_out = 0.5 * (1.0 + np.cos(np.linspace(0, np.pi, xfade, dtype=np.float32)))
+    fade_in = 1.0 - fade_out
+
+    for r_start, r_end in cuts:
+        left_end = r_start + keep_half + xfade
+        right_start = r_end - keep_half - xfade
+        if right_start <= left_end:
+            continue
+        pieces.append(audio[cursor : left_end - xfade])
+        blended = audio[left_end - xfade : left_end] * fade_out + audio[right_start : right_start + xfade] * fade_in
+        pieces.append(blended)
+        cursor = right_start + xfade
+
+    pieces.append(audio[cursor:])
+    return np.concatenate(pieces)
+
+
 def tame_internal_pauses(
     audio: np.ndarray,
     text: str,
@@ -105,26 +192,22 @@ def tame_internal_pauses(
     threshold_db: float = -44.0,
 ) -> np.ndarray:
     """
-    Prevents unnatural mid-sentence pauses (e.g. 350-420ms dead stops after lightweight commas)
-    inside a single sentence while preserving natural consonant stops and clause breaths:
-      - Ordinary comma-only sentence: caps internal dead gaps at 160ms
-      - Sentence with `;`, `:`, or `—`: caps internal dead gaps at 245ms
-    Uses smooth Hann crossfades so zero clicks or phase jumps occur.
+    Gentle safety ceiling on extreme internal glitches (>360ms on commas, >450ms on dashes)
+    while preserving natural 260-350ms human clause pauses measured in real audiobooks.
     """
     if len(audio) < int(sample_rate * 0.5):
         return audio
 
-    has_heavy_break = any(sym in text for sym in ("—", ";", ":"))
-    max_gap_ms = 245 if has_heavy_BRK(text) else 160 if not has_heavy_break else 245
+    has_heavy_break = any(sym in text for sym in ("—", ";", ":", "…", "..."))
+    max_gap_ms = 420 if has_heavy_break else 340
     max_gap = int(sample_rate * (max_gap_ms / 1000.0))
-    xfade = int(sample_rate * 0.010)  # 10ms smooth crossfade
+    xfade = int(sample_rate * 0.010)
 
     win = max(64, int(sample_rate * 0.010))
     thresh = float(10.0 ** (threshold_db / 20.0))
     env = np.sqrt(np.convolve(audio * audio, np.ones(win, dtype=np.float32) / float(win), mode="same"))
     is_silent = env <= thresh
 
-    # Locate contiguous internal silent runs
     pieces: List[np.ndarray] = []
     n = len(audio)
     cursor = 0
@@ -139,14 +222,11 @@ def tame_internal_pauses(
         run_end = i
         run_len = run_end - run_start
 
-        # Only tame internal gaps (skip very start/end of buffer) that exceed max_gap + 2*xfade
         if run_start > win and run_end < (n - win) and run_len > (max_gap + 2 * xfade):
             keep_half = max_gap // 2
             left_end = run_start + keep_half + xfade
             right_start = run_end - keep_half - xfade
-
             pieces.append(audio[cursor : left_end - xfade])
-            # Crossfade xfade samples between left tail and right head
             fade_out = 0.5 * (1.0 + np.cos(np.linspace(0, np.pi, xfade, dtype=np.float32)))
             fade_in = 1.0 - fade_out
             blended = audio[left_end - xfade : left_end] * fade_out + audio[right_start : right_start + xfade] * fade_in
@@ -157,10 +237,6 @@ def tame_internal_pauses(
         return audio
     pieces.append(audio[cursor:])
     return np.concatenate(pieces)
-
-
-def has_heavy_BRK(text: str) -> bool:
-    return any(sym in text for sym in ("—", ";", ":", "…", "..."))
 
 
 def resample_if_needed(audio: np.ndarray, orig_sr: int, target_sr: int = SAMPLE_RATE) -> np.ndarray:

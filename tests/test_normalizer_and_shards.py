@@ -74,23 +74,25 @@ def test_parse_multi_voice_markdown_and_sentence_cadence(tmp_path: Path):
     assert len(plan.chapters) == 1
     narr_seg = [s for s in plan.chapters[0].segments if s.role == "narrator"][0]
     assert len(narr_seg.chunks) == 3
-    assert narr_seg.chunk_pauses_ms[1] == 460  # Question pause!
-    assert narr_seg.chunk_pauses_ms[2] == 480  # Expectant colon pause before quote!
+    assert narr_seg.chunk_pauses_ms[1] == 860  # Human audiobook question pause!
+    assert narr_seg.chunk_pauses_ms[2] == 650  # Expectant colon pause before quote!
+    assert len(narr_seg.chunk_speeds_mult) == 3
 
 
-def test_dsp_edge_trim_and_internal_pause_tamer():
+def test_dsp_edge_trim_and_phantom_pause_remover():
     import numpy as np
+    from voice_studio.mastering import remove_unpunctuated_phantom_pauses
 
     sr = 24000
     tone = 0.2 * np.sin(2 * np.pi * 220 * np.linspace(0, 0.4, int(sr * 0.4), dtype=np.float32))
-    gap_450ms = np.zeros(int(sr * 0.45), dtype=np.float32)
-    padded = np.concatenate([gap_450ms, tone, gap_450ms, tone, gap_450ms])
+    gap_350ms = np.zeros(int(sr * 0.35), dtype=np.float32)
+    padded = np.concatenate([gap_350ms, tone, gap_350ms, tone, gap_350ms])
 
     trimmed, lead_sec = trim_utterance_edges(padded, sample_rate=sr)
-    assert 0.40 <= lead_sec <= 0.46
-    tamed = tame_internal_pauses(trimmed, text="Attach neat, single word labels.", sample_rate=sr)
-    # Internal 450ms dead stop compressed down to ~160ms -> total length drops by ~0.27s
-    assert len(tamed) < len(trimmed) - int(sr * 0.22)
+    assert 0.31 <= lead_sec <= 0.37
+    # Unpunctuated boundary right around first tone end (~0.40s + 0.35s gap = 0.75s)
+    cleaned = remove_unpunctuated_phantom_pauses(trimmed, [(0.02, 0.76)], sample_rate=sr)
+    assert len(cleaned) < len(trimmed) - int(sr * 0.24)
 
 
 def test_balanced_shards_and_punctuation_merging(tmp_path: Path):

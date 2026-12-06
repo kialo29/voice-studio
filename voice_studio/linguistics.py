@@ -109,10 +109,11 @@ METRIC_UNITS = {
 
 @dataclass
 class PhrasedSentence:
-    """A single prosodically intact sentence with its human post-sentence breath pause."""
+    """A prosodically intact breath group with human post-group pause and relative tempo rubato."""
 
     text: str
     pause_after_ms: int
+    speed_mult: float = 1.0
 
 
 def patch_misaki_lexicon(g2p) -> None:
@@ -399,83 +400,213 @@ def disambiguate_heteronyms(sentence: str, british: bool = True) -> str:
     return s
 
 
+CONTRASTIVE_OPENERS = (
+    "Yet ",
+    "But ",
+    "However,",
+    "However ",
+    "Instead,",
+    "Instead ",
+    "Meanwhile,",
+    "Meanwhile ",
+    "Evidently,",
+    "Still,",
+    "Nevertheless,",
+)
+
+
 def smooth_punctuation_for_natural_flow(sentence: str) -> str:
     """
-    Prevents robotic mid-sentence pauses caused by over-punctuated written text:
-      1. Drops comma after ultra-short 2-word year intros ('In 1536, the...' -> 'In 1536 the...')
-         so the narrator flows naturally into the subject without a 350ms halt.
-      2. Normalizes spaced em-dashes and double-hyphens cleanly.
+    Smooths over-punctuated written adjective pairs while keeping real clause commas intact.
     """
     s = sentence.strip()
-    # Short temporal opener: "In 1536, the" or "By 1569, Elizabeth" -> smooth flow without hard stop
-    s = re.sub(r"^(In|By|After|Before|Around|From|Until)\s+(\d{3,4}),\s+", r"\1 \2 ", s)
-    s = re.sub(r"^(In)\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{3,4}),\s+", r"\1 \2 \3 ", s)
+    # Coordinate short adjective comma e.g. "attach neat, single word labels" -> smooth flow without 300ms stop
+    s = re.sub(r"\b(neat|clear|short|brief|pure|flat|cold|warm|deep|rich),\s+(single|simple|plain|pure|raw|hard)\b", r"\1 \2", s, flags=re.IGNORECASE)
     return s
 
 
-def compute_sentence_pause_ms(sentence: str, is_last_in_para: bool, para_pause_ms: int) -> int:
+def _split_into_breath_groups(sentence: str) -> List[Tuple[str, str]]:
     """
-    Calculates human breath pause after a sentence based on terminal punctuation and length.
+    Splits long multi-clause sentences (>19 words) into human-sized breath groups at
+    `;`, `:`, and single concluding ` — ` joints whenever BOTH sides are >= 6 words
+    (preserving short paired parentheticals like `— both in public and private —` intact!).
+    Returns list of `(clause_text, break_kind)` where `break_kind` is 'semi', 'colon', 'dash', or 'end'.
+    """
+    plain = strip_markup_for_plain_cloner(sentence)
+    if len(plain.split()) <= 19:
+        return [(sentence, "end")]
+
+    # First split on `;` or `:` if both sides >= 6 words
+    parts_major = re.split(r"([;:])\s+", sentence)
+    clauses: List[Tuple[str, str]] = []
+    if len(parts_major) > 1:
+        acc = parts_major[0]
+        i = 1
+        while i < len(parts_major):
+            sep = parts_major[i]
+            nxt = parts_major[i + 1] if i + 1 < len(parts_major) else ""
+            left_w = len(strip_markup_for_plain_cloner(acc).split())
+            right_w = len(strip_markup_for_plain_cloner(nxt).split())
+            if left_w >= 6 and right_w >= 6:
+                clauses.append((acc.strip() + ".", "colon" if sep == ":" else "semi"))
+                acc = nxt
+            else:
+                acc = f"{acc}{sep} {nxt}"
+            i += 2
+        if acc.strip():
+            clauses.append((acc.strip(), "end"))
+    else:
+        clauses = [(sentence, "end")]
+
+    # Second, split any clause containing a SINGLE concluding ` — ` (not paired `— ... —`) if both sides >= 6 words
+    refined: List[Tuple[str, str]] = []
+    for cl_txt, brk in clauses:
+        dash_parts = cl_txt.split(" — ")
+        if len(dash_parts) == 2:
+            lw = len(strip_markup_for_plain_cloner(dash_parts[0]).split())
+            rw = len(strip_markup_for_plain_cloner(dash_parts[1]).split())
+            if lw >= 7 and rw >= 5:
+                left_clean = dash_parts[0].rstrip(",;:. ") + ","
+                refined.append((left_clean, "dash"))
+                refined.append((dash_parts[1].strip(), brk))
+                continue
+        refined.append((cl_txt, brk))
+
+    return refined
+
+
+def compute_sentence_pause_ms(
+    sentence: str,
+    is_last_in_para: bool,
+    para_pause_ms: int,
+    next_sentence: str = "",
+) -> int:
+    """
+    Human audiobook inter-sentence & paragraph pauses calibrated empirically to
+    acclaimed history narrators (Macaulay 0.71s, Beesly 0.73s, Shallenberg 0.80s; paragraphs 1.24-1.51s).
     """
     if is_last_in_para:
-        # If paragraph ends with a colon introducing a blockquote/list, keep pause expectant (~480ms), not sluggish
         if sentence.rstrip().endswith(":"):
-            return min(para_pause_ms, 480)
+            return min(para_pause_ms, 650)
         return para_pause_ms
 
     plain = strip_markup_for_plain_cloner(sentence).strip()
     words = len(plain.split())
     end_char = plain[-1] if plain else "."
     if end_char in ("?", "!"):
-        return 460
+        return 860
     if end_char in (":", ";"):
-        return 320
-    # Period: scale breath naturally with sentence length
-    if words <= 10:
-        return 310
+        return 540
+
+    # Extra dramatic beat before a contrastive pivot ("Yet...", "However...", "Meanwhile...")
+    nxt_plain = strip_markup_for_plain_cloner(next_sentence).lstrip()
+    if any(nxt_plain.startswith(op) for op in CONTRASTIVE_OPENERS):
+        return 820
+
+    if words <= 11:
+        return 660
     if words <= 24:
-        return 380
-    return 440
+        return 750
+    return 830
+
+
+def _compute_rubato_multiplier(
+    clause_text: str,
+    role: str,
+    break_kind: str,
+    is_first_in_para: bool,
+    is_last_in_para: bool,
+    preceded_by_dash: bool,
+) -> float:
+    """
+    Subtle human tempo modulation ('rubato') so narration breathes organically rather than ticking like a metronome:
+      - Headings: stately 0.91x
+      - Em-dash punchlines & closing paragraph payoffs (finality ritardando): 0.94x
+      - Stat/number-dense clauses (>=2 figures): 0.95x so figures register clearly
+      - Flowing mid-paragraph narrative clauses: 1.02x gentle forward momentum
+    """
+    if role in ("heading", "subheading"):
+        return 0.91
+    if role == "quote":
+        return 0.96
+
+    plain = strip_markup_for_plain_cloner(clause_text)
+    words = len(plain.split())
+    num_count = len(re.findall(r"\b\d+\b", plain))
+
+    if preceded_by_dash:
+        return 0.93
+    if is_last_in_para and words <= 18:
+        return 0.95
+    if num_count >= 2:
+        return 0.95
+    if is_first_in_para and words <= 15:
+        return 0.97
+    if not is_last_in_para and break_kind == "end" and 14 <= words <= 28 and num_count == 0:
+        return 1.02
+    return 1.00
 
 
 def plan_sentences_with_cadence(
     normalized_paragraph: str,
-    para_pause_ms: int = 680,
+    para_pause_ms: int = 1220,
     max_sentence_chars: int = 430,
     british: bool = True,
+    role: str = "narrator",
 ) -> List[PhrasedSentence]:
     """
-    Splits a paragraph into prosodically intact single sentences (NEVER splitting at commas!),
-    applies contextual heteronym disambiguation & punctuation smoothing, and assigns exact breath pauses.
+    Splits a paragraph into human-sized prosodic breath groups, resolves contextual heteronyms,
+    and assigns empirically calibrated audiobook breath pauses + tempo rubato multipliers.
     """
     text = normalized_paragraph.strip()
     if not text:
         return []
 
-    # Protect abbreviations before sentence splitting
-    protected = re.sub(r"\b(B\.C\.E\.|C\.E\.|A\.D\.|B\.C\.|Mr\.|Mrs\.|Dr\.|Prof\.|Rev\.|Gen\.|Col\.|Capt\.|Lt\.|vs\.)", lambda m: m.group(0).replace(".", "<DOT>"), text)
-    raw_sents = [s.replace("<DOT>", ".").strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"“'(\[])", protected) if s.strip()]
+    protected = re.sub(
+        r"\b(B\.C\.E\.|C\.E\.|A\.D\.|B\.C\.|Mr\.|Mrs\.|Dr\.|Prof\.|Rev\.|Gen\.|Col\.|Capt\.|Lt\.|vs\.)",
+        lambda m: m.group(0).replace(".", "<DOT>"),
+        text,
+    )
+    raw_sents = [
+        s.replace("<DOT>", ".").strip()
+        for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"“'(\[])", protected)
+        if s.strip()
+    ]
     if not raw_sents:
         raw_sents = [text]
 
     planned: List[PhrasedSentence] = []
     for idx, sent in enumerate(raw_sents):
-        is_last = idx == len(raw_sents) - 1
+        is_first_sent = idx == 0
+        is_last_sent = idx == len(raw_sents) - 1
+        next_sent = raw_sents[idx + 1] if idx + 1 < len(raw_sents) else ""
+
         sent = smooth_punctuation_for_natural_flow(sent)
         sent = disambiguate_heteronyms(sent, british=british)
 
-        # Only split a runaway sentence (>430 chars) at major discourse breaks (; : —), NEVER at commas
-        plain_len = len(strip_markup_for_plain_cloner(sent))
-        if plain_len > max_sentence_chars:
-            clauses = [c.strip() for c in re.split(r"(?<=[;:])\s+|\s+—\s+", sent) if c.strip()]
-            if len(clauses) > 1:
-                for c_i, cl in enumerate(clauses):
-                    c_last = c_i == len(clauses) - 1
-                    p_ms = compute_sentence_pause_ms(cl, is_last_in_para=(is_last and c_last), para_pause_ms=para_pause_ms) if c_last else 210
-                    planned.append(PhrasedSentence(text=cl, pause_after_ms=p_ms))
-                continue
+        groups = _split_into_breath_groups(sent)
+        prev_was_dash = False
+        for g_i, (g_txt, brk) in enumerate(groups):
+            g_last = g_i == len(groups) - 1
+            if not g_last:
+                p_ms = 480 if brk == "dash" else 540
+            else:
+                p_ms = compute_sentence_pause_ms(
+                    g_txt,
+                    is_last_in_para=is_last_sent,
+                    para_pause_ms=para_pause_ms,
+                    next_sentence=next_sent,
+                )
 
-        pause_ms = compute_sentence_pause_ms(sent, is_last_in_para=is_last, para_pause_ms=para_pause_ms)
-        planned.append(PhrasedSentence(text=sent, pause_after_ms=pause_ms))
+            rubato = _compute_rubato_multiplier(
+                clause_text=g_txt,
+                role=role,
+                break_kind=brk,
+                is_first_in_para=(is_first_sent and g_i == 0),
+                is_last_in_para=(is_last_sent and g_last),
+                preceded_by_dash=prev_was_dash,
+            )
+            planned.append(PhrasedSentence(text=g_txt, pause_after_ms=p_ms, speed_mult=rubato))
+            prev_was_dash = brk == "dash"
 
     return planned
