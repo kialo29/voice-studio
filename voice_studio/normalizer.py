@@ -66,6 +66,7 @@ MONARCH_NAMES = (
     r"(?:Henry|Edward|Elizabeth|Mary|James|Charles|Richard|William|George|Philip|"
     r"Louis|Pius|Leo|Clement|Paul|Innocent|Urban|Gregory|Benedict|John|"
     r"Ramesses|Thutmose|Amenhotep|Shalmaneser|Tiglath-Pileser|Sargon|Darius|Xerxes|"
+    r"Suppiluliuma|Hattusili|Mursili|Tudhaliya|Ashurbanipal|Sennacherib|Nebuchadnezzar|Jeroboam|"
     r"Ptolemy|Antiochus|Constantine|Theodosius)"
 )
 
@@ -348,7 +349,7 @@ def normalize_spoken_text(
         return f"{label} {spoken}" if spoken else match.group(0)
 
     text = re.sub(
-        r"\b(Chapter|Part|Act|Book|Volume|Section|Stage)\s+(XX|X?I?X|X?V?I{0,3}|I?V)\b",
+        r"\b(Chapter|Part|Act|Book|Volume|Section|Stage|Tablet|Scroll|Column|Plate)\s+(XX|X?I?X|X?V?I{0,3}|I?V)\b",
         _replace_heading_roman,
         text,
     )

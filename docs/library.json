@@ -1,0 +1,48 @@
+{
+  "books": [
+    {
+      "slug": "the-tudor-crucible",
+      "title": "The Tudor Crucible: Rebellions, Mercy, and Pacification (1485\u20131603)",
+      "description": "Macro-climate shocks, rebel petitions, spatial logistics, the Elizabethan mercy inversion, and the Anglo-Irish divergence across Tudor England and Ireland.",
+      "voices": "Phil Benson Studio (.pt) + Tudor Court Herald (.pt)",
+      "duration": "43 min",
+      "durationSec": 2553.8,
+      "m4bUrl": "https://kialo29.github.io/voice-studio/audio/the-tudor-crucible.m4b",
+      "mp3Url": "https://kialo29.github.io/voice-studio/audio/the-tudor-crucible.mp3",
+      "driveUrl": "https://drive.google.com/file/d/16edJUDU2hcFKxxqOdb9uoUnyYBt4PXRi/view"
+    },
+    {
+      "slug": "before-the-fall-late-bronze-age-collapse",
+      "title": "Before the Fall: Polycrisis and the Late Bronze Age Collapse (1500\u2013900 BCE)",
+      "description": "Palace economies of the Great Kings, tin-route fragility, the 1200 BCE polycrisis, selective survival, and the Iron-Alphabet revolution.",
+      "voices": "Oxford Historian + Ancient Chronicler (.pt)",
+      "duration": "64 min",
+      "durationSec": 3831.7,
+      "m4bUrl": "https://kialo29.github.io/voice-studio/audio/before-the-fall-late-bronze-age-collapse.m4b",
+      "mp3Url": "https://kialo29.github.io/voice-studio/audio/before-the-fall-late-bronze-age-collapse.mp3",
+      "driveUrl": "https://drive.google.com/file/d/1G6vhXQLafZVG_gLvfWy98B19Sge3qynh/view"
+    },
+    {
+      "slug": "from-myth-to-history-old-testament",
+      "title": "From Myth to History: Origins and Authorship of the Old Testament",
+      "description": "Mesopotamian flood myths, Canaanite gods, the 1177 BCE highland settlement horizon, the Omride state, and who wrote the Hebrew Bible.",
+      "voices": "Phil Benson Studio (.pt) + Ancient Chronicler (.pt)",
+      "duration": "55 min",
+      "durationSec": 3300.9,
+      "m4bUrl": "https://kialo29.github.io/voice-studio/audio/from-myth-to-history-old-testament.m4b",
+      "mp3Url": "https://kialo29.github.io/voice-studio/audio/from-myth-to-history-old-testament.mp3",
+      "driveUrl": "https://drive.google.com/file/d/18qE2kLqWmgEAqGCNI3G6iY5bX3cIlPmT/view"
+    },
+    {
+      "slug": "the-compressed-horizon-new-testament",
+      "title": "The Compressed Horizon: Historicity, Christology, and Text of the New Testament",
+      "description": "Roman Judea, non-Christian witnesses, the Synoptic copying engine, Greek stylometry, ancient pseudepigraphy, and 1,400 years of scribal transmission.",
+      "voices": "Calm Scholar + John Van Stan Studio (.pt)",
+      "duration": "43 min",
+      "durationSec": 2595.8,
+      "m4bUrl": "https://kialo29.github.io/voice-studio/audio/the-compressed-horizon-new-testament.m4b",
+      "mp3Url": "https://kialo29.github.io/voice-studio/audio/the-compressed-horizon-new-testament.mp3",
+      "driveUrl": "https://drive.google.com/file/d/1ikqe9S0c14NPtOY4gu2OazUFKxbZLeA6/view"
+    }
+  ]
+}

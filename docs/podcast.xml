@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Voice Studio — Research Monographs &amp; History Audiobooks</title>
+    <link>https://kialo29.github.io/voice-studio/</link>
+    <atom:link href="https://kialo29.github.io/voice-studio/podcast.xml" rel="self" type="application/rss+xml" />
+    <language>en-gb</language>
+    <itunes:author>Voice Studio</itunes:author>
+    <description>Full-length, multi-voice mastered historical monographs rendered at -18 LUFS by Voice Studio.</description>
+    <itunes:explicit>false</itunes:explicit>
+    <itunes:category text="History" />
+    <item>
+      <title>The Tudor Crucible: Rebellions, Mercy, and Pacification (1485–1603)</title>
+      <description>Macro-climate shocks, rebel petitions, spatial logistics, the Elizabethan mercy inversion, and the Anglo-Irish divergence across Tudor England and Ireland. (Voices: Phil Benson Studio (.pt) + Tudor Court Herald (.pt))</description>
+      <itunes:author>Voice Studio</itunes:author>
+      <enclosure url="https://kialo29.github.io/voice-studio/audio/the-tudor-crucible.mp3" length="20431341" type="audio/mpeg" />
+      <guid isPermaLink="false">voice-studio-the-tudor-crucible-v2</guid>
+      <pubDate>Mon, 07 Dec 2026 00:38:27 GMT</pubDate>
+      <itunes:duration>42:34</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
+    <item>
+      <title>Before the Fall: Polycrisis and the Late Bronze Age Collapse (1500–900 BCE)</title>
+      <description>Palace economies of the Great Kings, tin-route fragility, the 1200 BCE polycrisis, selective survival, and the Iron-Alphabet revolution. (Voices: Oxford Historian + Ancient Chronicler (.pt))</description>
+      <itunes:author>Voice Studio</itunes:author>
+      <enclosure url="https://kialo29.github.io/voice-studio/audio/before-the-fall-late-bronze-age-collapse.mp3" length="30654573" type="audio/mpeg" />
+      <guid isPermaLink="false">voice-studio-before-the-fall-late-bronze-age-collapse-v2</guid>
+      <pubDate>Sun, 06 Dec 2026 23:38:27 GMT</pubDate>
+      <itunes:duration>01:03:52</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
+    <item>
+      <title>From Myth to History: Origins and Authorship of the Old Testament</title>
+      <description>Mesopotamian flood myths, Canaanite gods, the 1177 BCE highland settlement horizon, the Omride state, and who wrote the Hebrew Bible. (Voices: Phil Benson Studio (.pt) + Ancient Chronicler (.pt))</description>
+      <itunes:author>Voice Studio</itunes:author>
+      <enclosure url="https://kialo29.github.io/voice-studio/audio/from-myth-to-history-old-testament.mp3" length="26408493" type="audio/mpeg" />
+      <guid isPermaLink="false">voice-studio-from-myth-to-history-old-testament-v2</guid>
+      <pubDate>Sun, 06 Dec 2026 22:38:27 GMT</pubDate>
+      <itunes:duration>55:01</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
+    <item>
+      <title>The Compressed Horizon: Historicity, Christology, and Text of the New Testament</title>
+      <description>Roman Judea, non-Christian witnesses, the Synoptic copying engine, Greek stylometry, ancient pseudepigraphy, and 1,400 years of scribal transmission. (Voices: Calm Scholar + John Van Stan Studio (.pt))</description>
+      <itunes:author>Voice Studio</itunes:author>
+      <enclosure url="https://kialo29.github.io/voice-studio/audio/the-compressed-horizon-new-testament.mp3" length="20767917" type="audio/mpeg" />
+      <guid isPermaLink="false">voice-studio-the-compressed-horizon-new-testament-v2</guid>
+      <pubDate>Sun, 06 Dec 2026 21:38:27 GMT</pubDate>
+      <itunes:duration>43:16</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
+  </channel>
+</rss>
