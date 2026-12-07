@@ -51,19 +51,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Install System Audio Packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng libsndfile1
       - name: Cache Voice Studio Python & HF Models
         uses: actions/cache@v4
         with:
           path: |
             .venv
+            ~/.local/share/uv/python
             ~/.cache/huggingface
-          key: voice-studio-core-v1-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          key: voice-studio-core-v2-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
       - name: Ensure Core Environment
         run: |
-          if [[ ! -x .venv/bin/voice-studio ]]; then
+          if ! .venv/bin/python -c "import kokoro, soundfile" >/dev/null 2>&1; then
+            rm -rf .venv
             bash scripts/setup.sh --core-only
           else
-            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng libsndfile1
+            uv pip install --python .venv/bin/python --no-deps -e .
           fi
       - id: partition
         name: Compute Balanced Shard Matrix
@@ -94,6 +100,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
       - name: Install System Audio Packages
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng libsndfile1
       - name: Cache Core Env & Kokoro Weights
@@ -101,12 +109,16 @@ jobs:
         with:
           path: |
             .venv
+            ~/.local/share/uv/python
             ~/.cache/huggingface
-          key: voice-studio-core-v1-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          key: voice-studio-core-v2-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
       - name: Ensure Core Environment
         run: |
-          if [[ ! -x .venv/bin/voice-studio ]]; then
+          if ! .venv/bin/python -c "import kokoro, soundfile" >/dev/null 2>&1; then
+            rm -rf .venv
             bash scripts/setup.sh --core-only
+          else
+            uv pip install --python .venv/bin/python --no-deps -e .
           fi
       - name: Provision Cloner Environment (if needed)
         if: inputs.need_cloner == 'true'
@@ -144,6 +156,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
       - name: Install System Audio Packages
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng libsndfile1
       - name: Cache Core Env
@@ -151,12 +165,16 @@ jobs:
         with:
           path: |
             .venv
+            ~/.local/share/uv/python
             ~/.cache/huggingface
-          key: voice-studio-core-v1-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          key: voice-studio-core-v2-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
       - name: Ensure Core Environment
         run: |
-          if [[ ! -x .venv/bin/voice-studio ]]; then
+          if ! .venv/bin/python -c "import kokoro, soundfile" >/dev/null 2>&1; then
+            rm -rf .venv
             bash scripts/setup.sh --core-only
+          else
+            uv pip install --python .venv/bin/python --no-deps -e .
           fi
       - uses: actions/download-artifact@v4
         with:
